@@ -1158,12 +1158,13 @@ async def api_save_llm_settings(req: LlmSettingsRequest):
     elif req.mode == "local":
         if not req.local_base_url.strip() or not req.local_model.strip():
             raise HTTPException(status_code=400, detail="Base URL and Model are required for local mode.")
+        norm_url = _normalize_http_url(req.local_base_url)
         api_key = req.local_api_key.strip() or existing.get("OPENCODE_LOCAL_API_KEY", "")
         lines.extend([
             "OPENCODE_LOCAL_MODE=true",
             f"OPENCODE_LOCAL_PROVIDER_ID={req.local_provider_id.strip() or 'ollama'}",
             f"OPENCODE_LOCAL_PROVIDER_NAME={req.local_provider_name.strip() or 'Local LLM'}",
-            f"OPENCODE_LOCAL_BASE_URL={req.local_base_url.strip()}",
+            f"OPENCODE_LOCAL_BASE_URL={norm_url}",
             f"OPENCODE_LOCAL_MODEL={req.local_model.strip()}",
         ])
         if api_key:
@@ -1302,6 +1303,13 @@ async def api_agents():
     return {"agents": ordered}
 
 
+def _normalize_http_url(url: str) -> str:
+    u = url.strip().rstrip("/")
+    if u and "://" not in u:
+        u = f"http://{u}"
+    return u
+
+
 def _probe_llm_sync(req: LlmSettingsRequest, existing_env: Dict[str, str]) -> Dict[str, Any]:
     t0 = time.monotonic()
     url = ""
@@ -1333,7 +1341,7 @@ def _probe_llm_sync(req: LlmSettingsRequest, existing_env: Dict[str, str]) -> Di
         else:
             return {"ok": True, "latency_ms": 0, "message": f"Provider '{provider}' siap disimpan (endpoint test khusus belum tersedia untuk provider ini)."}
     elif req.mode == "local":
-        base = req.local_base_url.strip().rstrip("/")
+        base = _normalize_http_url(req.local_base_url)
         model_to_check = req.local_model.strip()
         if not base:
             return {"ok": False, "latency_ms": 0, "message": "Base URL kosong."}
@@ -1342,7 +1350,7 @@ def _probe_llm_sync(req: LlmSettingsRequest, existing_env: Dict[str, str]) -> Di
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
     elif req.mode == "anthropic":
-        base = req.anthropic_base_url.strip().rstrip("/")
+        base = _normalize_http_url(req.anthropic_base_url)
         model_to_check = req.anthropic_model.strip()
         if not base:
             return {"ok": False, "latency_ms": 0, "message": "Anthropic Base URL kosong."}
