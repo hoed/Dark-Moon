@@ -12,14 +12,22 @@ Provides a single-service web dashboard on top of DarkMoon Community:
 from __future__ import annotations
 
 import asyncio
+import csv
+import html as html_lib
 import importlib
+import io
 import json
 import os
+import pty
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
@@ -41,6 +49,8 @@ ROOT_DIR = WEBUI_DIR.parent
 MCP_DIR = ROOT_DIR / "mcp"
 DATA_DIR = Path(os.environ.get("DARKMOON_DATA_DIR", str(ROOT_DIR / "darkmoon-settings")))
 REPORTS_DIR = Path(os.environ.get("DARKMOON_REPORTS_DIR", str(ROOT_DIR / "reports")))
+WEBUI_LOGS_DIR = ROOT_DIR / "sessions" / "webui-logs"
+CONF_AGENTS_DIR = ROOT_DIR / "conf" / "agents"
 ENV_FILE = ROOT_DIR / ".opencode.env"
 DARKMOON_SH = ROOT_DIR / "darkmoon.sh"
 
@@ -208,6 +218,10 @@ def summarize_llm_config(env: Dict[str, str]) -> Dict[str, Any]:
         has_api_key = bool(env.get("OPENROUTER_API_KEY"))
         if not has_api_key:
             warnings.append("API key is missing for cloud provider.")
+        if provider.lower() == "openrouter" and "/" not in model:
+            warnings.append(
+                f"Model OpenRouter '{model}' harus memakai prefix vendor (contoh: anthropic/{model} atau anthropic/claude-sonnet-4.6)."
+            )
     else:
         warnings.append("No LLM provider configured yet. Open LLM Settings to configure one.")
 
@@ -369,9 +383,26 @@ def build_campaign_map(campaign_id: Optional[str] = None) -> Dict[str, Any]:
 
     cid = str(selected.get("id") or "")
     vulns = load_campaign_vulns(cid)
-    infra_nodes = _read_json_safe(DATA_DIR / "infrastructure" / f"{cid}.json", default=[])
-    if not isinstance(infra_nodes, list):
-        infra_nodes = []
+    infra_nodes: List[Dict[str, Any]] = []
+    try:
+        ig_mod = _import_mcp_api("infrastructure_graph")
+        built = ig_mod.build_infrastructure(cid, selected)
+        if isinstance(built, dict):
+            infra_nodes = [n for n in (built.get("nodes") or []) if isinstance(n, dict)]
+            if built.get("vulnerabilities"):
+                vulns = [
+                    {
+                        **v,
+                        "id": v.get("id") or f"{cid}_v{i+1}",
+                        "campaign_id": v.get("campaign_id") or cid,
+                        "severity": _normalize_severity(v.get("severity")),
+                    }
+                    for i, v in enumerate(built["vulnerabilities"])
+                    if isinstance(v, dict)
+                ]
+    except Exception:  # noqa: BLE001
+        raw_nodes = _read_json_safe(DATA_DIR / "infrastructure" / f"{cid}.json", default=[])
+        infra_nodes = [n for n in raw_nodes if isinstance(n, dict)] if isinstance(raw_nodes, list) else []
 
     camp_start = _parse_iso_ts(selected.get("started_at") or selected.get("created_at"))
 
@@ -479,14 +510,71 @@ def build_campaign_map(campaign_id: Optional[str] = None) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Scan Job Manager (async subprocess + WebSocket broadcast)
+# Smart Log Diagnostics & Persistent Scan Job Manager
 # ---------------------------------------------------------------------------
+
+def diagnose_logs(lines: List[str]) -> Optional[Dict[str, str]]:
+    """Inspect scan output lines for actionable failure patterns."""
+    blob = "\n".join(lines[-120:])
+    low = blob.lower()
+    if "providermodelnotfounderror" in low or "is not a valid model" in low or "no endpoints found" in low:
+        return {
+            "severity": "error",
+            "title": "Model ID tidak ditemukan di provider",
+            "detail": "Pastikan Model ID sesuai format provider (untuk OpenRouter wajib pakai prefix vendor, mis. anthropic/claude-sonnet-4.6).",
+            "action": "settings",
+            "action_label": "Perbaiki di LLM Settings",
+        }
+    if "401" in blob and ("unauthorized" in low or "invalid api key" in low or "authentication" in low):
+        return {
+            "severity": "error",
+            "title": "API Key ditolak (401 Unauthorized)",
+            "detail": "API key tidak valid atau sudah dicabut. Perbarui API key di LLM Settings.",
+            "action": "settings",
+            "action_label": "Update API Key",
+        }
+    if "402" in blob or "insufficient credits" in low or "more credits" in low:
+        return {
+            "severity": "error",
+            "title": "Saldo / Kredit LLM tidak cukup (402)",
+            "detail": "Akun provider LLM kehabisan kredit atau limit token terlalu tinggi untuk saldo saat ini.",
+            "action": "settings",
+            "action_label": "Ganti Model / Provider",
+        }
+    if "mcp is not ready" in low or "mcp not ready" in low:
+        return {
+            "severity": "warning",
+            "title": "DarkMoon MCP Server belum siap",
+            "detail": "Container opencode baru saja start atau MCP crash. Cek MCP Boot Log atau restart container opencode.",
+            "action": "docker",
+            "action_label": "Buka Docker Stack",
+        }
+    if "llm endpoint not reachable" in low:
+        return {
+            "severity": "error",
+            "title": "Endpoint LLM tidak terjangkau dari container",
+            "detail": "Container Docker tidak dapat menghubungi URL LLM. Gunakan IP LAN host (bukan localhost) atau beralih ke Cloud API.",
+            "action": "settings",
+            "action_label": "Perbaiki URL di LLM Settings",
+        }
+    if "429" in blob and ("rate limit" in low or "too many requests" in low):
+        return {
+            "severity": "warning",
+            "title": "Rate Limit tercapai (429)",
+            "detail": "Provider LLM membatasi jumlah request per menit. Tunggu sebentar atau pilih model lain.",
+            "action": "settings",
+            "action_label": "Ganti Model",
+        }
+    return None
+
 
 @dataclass
 class ScanJob:
     id: str
     target: str
     prompt: str
+    agent: str = "pentest"
+    model: str = ""
     status: str = "running"
     started_at: str = field(default_factory=_now_iso)
     ended_at: Optional[str] = None
@@ -496,26 +584,61 @@ class ScanJob:
     subscribers: Set[asyncio.Queue[Optional[str]]] = field(default_factory=set)
     process: Optional[asyncio.subprocess.Process] = None
 
+    def meta_path(self) -> Path:
+        return WEBUI_LOGS_DIR / f"{self.id}.json"
+
+    def log_path(self) -> Path:
+        return WEBUI_LOGS_DIR / f"{self.id}.log"
+
+    def save_meta(self) -> None:
+        try:
+            WEBUI_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "id": self.id,
+                "target": self.target,
+                "prompt": self.prompt,
+                "agent": self.agent,
+                "model": self.model,
+                "status": self.status,
+                "started_at": self.started_at,
+                "ended_at": self.ended_at,
+                "return_code": self.return_code,
+                "session_id": self.session_id,
+            }
+            self.meta_path().write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
             "target": self.target,
             "prompt": self.prompt,
+            "agent": self.agent,
+            "model": self.model,
             "status": self.status,
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "return_code": self.return_code,
             "session_id": self.session_id,
             "log_lines": len(self.logs),
+            "diagnosis": diagnose_logs(list(self.logs)),
         }
 
     def publish(self, line: str) -> None:
         clean = _strip_ansi(line.rstrip("\r\n"))
         self.logs.append(clean)
+        try:
+            WEBUI_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            with open(self.log_path(), "a", encoding="utf-8") as lf:
+                lf.write(clean + "\n")
+        except OSError:
+            pass
         if not self.session_id:
             m = SESSION_ID_RE.search(clean)
             if m:
                 self.session_id = m.group(1)
+                self.save_meta()
         for q in list(self.subscribers):
             try:
                 q.put_nowait(clean)
@@ -533,34 +656,102 @@ class ScanJob:
 SCAN_JOBS: Dict[str, ScanJob] = {}
 
 
+def _load_persisted_jobs() -> None:
+    if not WEBUI_LOGS_DIR.exists():
+        return
+    for mf in sorted(WEBUI_LOGS_DIR.glob("scan_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:40]:
+        meta = _read_json_safe(mf)
+        if not isinstance(meta, dict) or not meta.get("id"):
+            continue
+        jid = str(meta["id"])
+        status = str(meta.get("status") or "completed")
+        if status == "running":
+            status = "interrupted"
+        job = ScanJob(
+            id=jid,
+            target=str(meta.get("target") or ""),
+            prompt=str(meta.get("prompt") or ""),
+            agent=str(meta.get("agent") or "pentest"),
+            model=str(meta.get("model") or ""),
+            status=status,
+            started_at=str(meta.get("started_at") or _now_iso()),
+            ended_at=meta.get("ended_at"),
+            return_code=meta.get("return_code"),
+            session_id=meta.get("session_id"),
+        )
+        lp = job.log_path()
+        if lp.exists():
+            try:
+                for line in lp.read_text(encoding="utf-8", errors="replace").splitlines()[-4000:]:
+                    job.logs.append(line)
+            except OSError:
+                pass
+        SCAN_JOBS[jid] = job
+
+
+_load_persisted_jobs()
+
+
 async def _run_scan_job(job: ScanJob, args: List[str]) -> None:
+    master_fd: Optional[int] = None
+    slave_fd: Optional[int] = None
     try:
         job.publish(f"[webui] Starting: {' '.join(shlex.quote(a) for a in args)}")
+        # Use a PTY so docker compose / opencode flushes output line-by-line immediately
+        master_fd, slave_fd = pty.openpty()
         proc = await asyncio.create_subprocess_exec(
             *args,
             cwd=str(ROOT_DIR),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env={**os.environ, "TERM": "dumb", "NO_COLOR": "1"},
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            env={**os.environ, "TERM": "xterm-256color", "NO_COLOR": "1"},
         )
+        os.close(slave_fd)
+        slave_fd = None
         job.process = proc
-        assert proc.stdout is not None
+
+        loop = asyncio.get_running_loop()
+        buf = ""
+
+        def _read_chunk() -> bytes:
+            try:
+                return os.read(master_fd, 4096)  # type: ignore[arg-type]
+            except OSError:
+                return b""
+
         while True:
-            raw = await proc.stdout.readline()
-            if not raw:
+            chunk = await loop.run_in_executor(None, _read_chunk)
+            if not chunk:
                 break
-            job.publish(raw.decode("utf-8", errors="replace"))
+            text = chunk.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            buf += text
+            while "\n" in buf:
+                line, buf = buf.split("\n", 1)
+                if line.strip():
+                    job.publish(line)
+        if buf.strip():
+            job.publish(buf)
+
         rc = await proc.wait()
         job.return_code = rc
         job.ended_at = _now_iso()
         if job.status != "stopped":
             job.status = "completed" if rc == 0 else "failed"
+        job.save_meta()
         job.publish(f"[webui] Process exited with code {rc} (status: {job.status})")
     except Exception as exc:  # noqa: BLE001
         job.ended_at = _now_iso()
         job.status = "failed"
+        job.save_meta()
         job.publish(f"[webui] Error: {exc}")
     finally:
+        for fd in (slave_fd, master_fd):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
         job.close_subscribers()
 
 
@@ -572,6 +763,21 @@ class LaunchScanRequest(BaseModel):
     target: str = Field(..., min_length=1, max_length=500)
     extra_prompt: str = Field(default="", max_length=2000)
     session_id: str = Field(default="", max_length=128)
+    agent: str = Field(default="pentest", max_length=64)
+    model: str = Field(default="", max_length=160)
+
+
+class SuggestAgentRequest(BaseModel):
+    target: str = Field(default="", max_length=500)
+    extra_prompt: str = Field(default="", max_length=1000)
+
+
+class TriageUpdateRequest(BaseModel):
+    finding_id: str = Field(..., min_length=1, max_length=160)
+    status: str = Field(..., pattern="^(open|in_progress|applied|risk_accepted|false_positive)$")
+    by_role: str = Field(default="Security Analyst", max_length=80)
+    note: str = Field(default="", max_length=1000)
+    action_id: str = Field(default="", max_length=128)
 
 
 class LlmSettingsRequest(BaseModel):
@@ -678,6 +884,30 @@ async def api_overview(campaign_id: str):
     }
 
 
+@app.get("/api/sessions")
+async def api_sessions():
+    """Read-only list of recent OpenCode sessions from darkmoon-settings/opencode.db."""
+    db_path = DATA_DIR / "opencode.db"
+    if not db_path.exists():
+        return {"sessions": []}
+    sessions: List[Dict[str, Any]] = []
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(session)").fetchall()}
+            order_col = "time_updated" if "time_updated" in cols else ("time_created" if "time_created" in cols else "rowid")
+            rows = conn.execute(
+                f"SELECT id, slug, title FROM session ORDER BY {order_col} DESC LIMIT 20"
+            ).fetchall()
+            for sid, slug, title in rows:
+                sessions.append({"id": sid, "slug": slug or "", "title": title or sid})
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        return {"sessions": []}
+    return {"sessions": sessions}
+
+
 # ---------------------------------------------------------------------------
 # Routes: Campaigns, Findings & Reports
 # ---------------------------------------------------------------------------
@@ -758,6 +988,16 @@ async def api_launch_scan(req: LaunchScanRequest):
         prompt = f"{prompt}\n{req.extra_prompt.strip()}"
 
     args = [str(DARKMOON_SH), prompt]
+    agent = req.agent.strip() or "pentest"
+    if not _is_safe_id(agent):
+        raise HTTPException(status_code=400, detail="Invalid agent name")
+    if agent != "pentest":
+        args.extend(["--agent", agent])
+    model_override = req.model.strip()
+    if model_override:
+        if any(c in model_override for c in (" ", ";", "&", "|", "`", "$", "\n")):
+            raise HTTPException(status_code=400, detail="Invalid model format")
+        args.extend(["-m", model_override])
     if req.session_id.strip():
         sid = req.session_id.strip()
         if not _is_safe_id(sid):
@@ -765,7 +1005,8 @@ async def api_launch_scan(req: LaunchScanRequest):
         args.extend(["-s", sid])
 
     job_id = f"scan_{uuid.uuid4().hex[:10]}"
-    job = ScanJob(id=job_id, target=target, prompt=prompt)
+    job = ScanJob(id=job_id, target=target, prompt=prompt, agent=agent, model=model_override)
+    job.save_meta()
     SCAN_JOBS[job_id] = job
     asyncio.create_task(_run_scan_job(job, args))
     return {"scan": job.to_dict()}
@@ -778,6 +1019,7 @@ async def api_stop_scan(job_id: str):
         raise HTTPException(status_code=404, detail="Scan job not found")
     if job.process and job.status == "running":
         job.status = "stopped"
+        job.save_meta()
         job.publish("[webui] Stop requested by user...")
         try:
             job.process.terminate()
@@ -994,3 +1236,381 @@ async def api_docker_mcp_boot_log():
         return out.decode("utf-8", errors="replace")
     except Exception as exc:  # noqa: BLE001
         return f"Unable to read MCP boot log: {exc}"
+
+
+# ---------------------------------------------------------------------------
+# Routes: Specialist Agents, LLM Connection Test, Triage, Export & Intelligence
+# ---------------------------------------------------------------------------
+
+@app.get("/api/agents")
+async def api_agents():
+    agents: Dict[str, Dict[str, Any]] = {}
+    for folder, source in ((CONF_AGENTS_DIR, "shipped"), (DATA_DIR / "agents", "custom")):
+        if not folder.exists():
+            continue
+        for md in sorted(folder.glob("*.md")):
+            aid = md.stem
+            desc = ""
+            try:
+                for line in md.read_text(encoding="utf-8", errors="replace").splitlines()[:15]:
+                    s = line.strip()
+                    if s.lower().startswith("description:"):
+                        desc = s.split(":", 1)[1].strip().strip('"').strip("'")
+                        break
+            except OSError:
+                pass
+            agents[aid] = {
+                "id": aid,
+                "name": aid.replace("-", " ").title(),
+                "description": desc or f"DarkMoon specialist agent ({aid})",
+                "source": source,
+            }
+    ordered = sorted(agents.values(), key=lambda a: (0 if a["id"] == "pentest" else 1, a["id"]))
+    return {"agents": ordered}
+
+
+def _probe_llm_sync(req: LlmSettingsRequest, existing_env: Dict[str, str]) -> Dict[str, Any]:
+    t0 = time.monotonic()
+    url = ""
+    headers: Dict[str, str] = {"User-Agent": "DarkMoon-WebUI/2.0", "Accept": "application/json"}
+    model_to_check = ""
+
+    if req.mode == "cloud":
+        provider = req.openrouter_provider.strip().lower()
+        api_key = req.openrouter_api_key.strip() or existing_env.get("OPENROUTER_API_KEY", "")
+        model_to_check = req.opencode_model.strip()
+        if not api_key:
+            return {"ok": False, "latency_ms": 0, "message": "API Key masih kosong."}
+        if provider == "openrouter":
+            if "/" not in model_to_check:
+                return {
+                    "ok": False,
+                    "latency_ms": 0,
+                    "message": f"Model OpenRouter '{model_to_check}' wajib memakai prefix vendor (contoh: anthropic/{model_to_check}).",
+                }
+            url = "https://openrouter.ai/api/v1/models"
+            headers["Authorization"] = f"Bearer {api_key}"
+        elif provider == "anthropic":
+            url = "https://api.anthropic.com/v1/models"
+            headers["x-api-key"] = api_key
+            headers["anthropic-version"] = "2023-06-01"
+        elif provider == "openai":
+            url = "https://api.openai.com/v1/models"
+            headers["Authorization"] = f"Bearer {api_key}"
+        else:
+            return {"ok": True, "latency_ms": 0, "message": f"Provider '{provider}' siap disimpan (endpoint test khusus belum tersedia untuk provider ini)."}
+    elif req.mode == "local":
+        base = req.local_base_url.strip().rstrip("/")
+        model_to_check = req.local_model.strip()
+        if not base:
+            return {"ok": False, "latency_ms": 0, "message": "Base URL kosong."}
+        url = f"{base}/models"
+        api_key = req.local_api_key.strip() or existing_env.get("OPENCODE_LOCAL_API_KEY", "")
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+    elif req.mode == "anthropic":
+        base = req.anthropic_base_url.strip().rstrip("/")
+        model_to_check = req.anthropic_model.strip()
+        if not base:
+            return {"ok": False, "latency_ms": 0, "message": "Anthropic Base URL kosong."}
+        url = f"{base}/v1/models"
+        api_key = req.anthropic_api_key.strip() or existing_env.get("ANTHROPIC_API_KEY", "")
+        if api_key:
+            headers["x-api-key"] = api_key
+            headers["anthropic-version"] = "2023-06-01"
+    elif req.mode == "azure":
+        res_name = req.azure_resource_name.strip()
+        api_key = req.azure_api_key.strip() or existing_env.get("AZURE_API_KEY", "")
+        if not res_name or not api_key:
+            return {"ok": False, "latency_ms": 0, "message": "Azure Resource Name dan API Key wajib diisi."}
+        url = f"https://{res_name}.openai.azure.com/openai/models?api-version=2024-06-01"
+        headers["api-key"] = api_key
+
+    try:
+        http_req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(http_req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            ms = int((time.monotonic() - t0) * 1000)
+            model_found = None
+            suggestions: List[str] = []
+            try:
+                parsed = json.loads(raw)
+                items = parsed.get("data") if isinstance(parsed, dict) else None
+                if isinstance(items, list) and model_to_check:
+                    ids = [str(x.get("id") or "") for x in items if isinstance(x, dict)]
+                    model_found = model_to_check in ids
+                    if not model_found:
+                        needle = model_to_check.split("/")[-1].lower()
+                        suggestions = [mid for mid in ids if needle in mid.lower()][:5]
+            except ValueError:
+                pass
+
+            if model_found is False:
+                hint = f" Saran mirip: {', '.join(suggestions)}" if suggestions else ""
+                return {
+                    "ok": False,
+                    "status_code": resp.status,
+                    "latency_ms": ms,
+                    "message": f"Koneksi berhasil ({ms} ms), tetapi model '{model_to_check}' tidak ditemukan di katalog provider.{hint}",
+                    "suggestions": suggestions,
+                }
+            extra = " & model terverifikasi tersedia" if model_found else ""
+            return {
+                "ok": True,
+                "status_code": resp.status,
+                "latency_ms": ms,
+                "message": f"Koneksi berhasil ({ms} ms){extra}!",
+                "suggestions": [],
+            }
+    except urllib.error.HTTPError as exc:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "status_code": exc.code,
+            "latency_ms": ms,
+            "message": f"HTTP {exc.code}: {exc.reason}. Periksa API key / izin akun Anda.",
+        }
+    except Exception as exc:  # noqa: BLE001
+        ms = int((time.monotonic() - t0) * 1000)
+        return {"ok": False, "latency_ms": ms, "message": f"Gagal terhubung ke {url}: {exc}"}
+
+
+@app.post("/api/settings/llm/test")
+async def api_test_llm_settings(req: LlmSettingsRequest):
+    existing = parse_env_file(ENV_FILE)
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _probe_llm_sync, req, existing)
+
+
+def _triage_file(campaign_id: str) -> Path:
+    return DATA_DIR / "triage" / f"{campaign_id}.json"
+
+
+@app.get("/api/triage/{campaign_id}")
+async def api_get_triage(campaign_id: str):
+    if not _is_safe_id(campaign_id):
+        raise HTTPException(status_code=400, detail="Invalid campaign ID")
+    data = _read_json_safe(_triage_file(campaign_id), default={})
+    return {"campaign_id": campaign_id, "triage": data if isinstance(data, dict) else {}}
+
+
+@app.post("/api/triage/{campaign_id}")
+async def api_update_triage(campaign_id: str, req: TriageUpdateRequest):
+    if not _is_safe_id(campaign_id):
+        raise HTTPException(status_code=400, detail="Invalid campaign ID")
+    tpath = _triage_file(campaign_id)
+    tpath.parent.mkdir(parents=True, exist_ok=True)
+    current = _read_json_safe(tpath, default={})
+    if not isinstance(current, dict):
+        current = {}
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    current[req.finding_id] = {
+        "status": req.status,
+        "by_role": req.by_role.strip() or "Security Analyst",
+        "note": req.note.strip(),
+        "at": today,
+    }
+    tpath.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # Also append to DarkMoon Community's official treatment declarations file if an action_id is supplied
+    if req.action_id.startswith("act_") and req.status in ("applied", "risk_accepted"):
+        tr_path = DATA_DIR / "treatments" / f"{campaign_id}.json"
+        tr_path.parent.mkdir(parents=True, exist_ok=True)
+        tr_doc = _read_json_safe(tr_path, default={
+            "schema_version": "darkmoon-treatment-declarations/1",
+            "campaign_id": campaign_id,
+            "declarations": [],
+        })
+        if isinstance(tr_doc, dict) and isinstance(tr_doc.get("declarations"), list):
+            entry: Dict[str, Any] = {
+                "action_id": req.action_id,
+                "at": today,
+                "by_role": req.by_role.strip() or "Security Analyst",
+                "status": req.status,
+                "note": req.note.strip(),
+            }
+            tr_doc["declarations"].append(entry)
+            tr_path.write_text(json.dumps(tr_doc, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    return {"saved": True, "triage": current}
+
+
+@app.get("/api/export/{campaign_id}")
+async def api_export_campaign(
+    campaign_id: str,
+    format: str = Query(default="csv", pattern="^(csv|json|html)$"),
+):
+    if not _is_safe_id(campaign_id):
+        raise HTTPException(status_code=400, detail="Invalid campaign ID")
+    camp = _read_json_safe(DATA_DIR / "campaigns" / f"{campaign_id}.json")
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    vulns = load_campaign_vulns(campaign_id)
+    triage = _read_json_safe(_triage_file(campaign_id), default={})
+    if not isinstance(triage, dict):
+        triage = {}
+
+    if format == "json":
+        return {"campaign": camp, "findings": vulns, "triage": triage}
+
+    if format == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["ID", "Severity", "Title", "Asset/Target", "Status", "Triage", "CVSS", "CWE", "Description", "Remediation"])
+        for v in vulns:
+            tr = (triage.get(str(v.get("id"))) or {}).get("status", "open")
+            writer.writerow([
+                v.get("id", ""),
+                v.get("severity", ""),
+                v.get("title") or v.get("name") or "",
+                v.get("asset") or v.get("target") or v.get("endpoint") or "",
+                v.get("status") or "",
+                tr,
+                v.get("cvss_score") or "",
+                v.get("cwe") or "",
+                (v.get("description") or "").replace("\n", " "),
+                (v.get("remediation") or v.get("recommendation") or "").replace("\n", " "),
+            ])
+        return PlainTextResponse(
+            buf.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{campaign_id}-findings.csv"'},
+        )
+
+    # Printable HTML report (ready for browser Print -> Save as PDF)
+    rows_html = []
+    for v in vulns:
+        tr = (triage.get(str(v.get("id"))) or {}).get("status", "open")
+        rows_html.append(
+            f"<tr><td><b>{html_lib.escape(str(v.get('severity','')).upper())}</b></td>"
+            f"<td>{html_lib.escape(str(v.get('title') or v.get('name') or ''))}</td>"
+            f"<td><code>{html_lib.escape(str(v.get('asset') or v.get('target') or '-'))}</code></td>"
+            f"<td>{html_lib.escape(str(tr))}</td>"
+            f"<td>{html_lib.escape(str(v.get('cwe') or '-'))}</td></tr>"
+        )
+    doc_html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DarkMoon Report — {html_lib.escape(campaign_id)}</title>
+<style>
+body{{font-family:system-ui,sans-serif;color:#111;max-width:960px;margin:2rem auto;padding:0 1rem;}}
+h1{{margin-bottom:0.25rem;}} .meta{{color:#555;font-size:0.9rem;margin-bottom:1.5rem;}}
+table{{width:100%;border-collapse:collapse;font-size:0.85rem;}}
+th,td{{border:1px solid #ddd;padding:8px;text-align:left;vertical-align:top;}}
+th{{background:#f4f4f6;}}
+@media print{{.no-print{{display:none;}}}}
+</style></head><body>
+<div class="no-print" style="margin-bottom:1rem;"><button onclick="window.print()" style="padding:8px 16px;cursor:pointer;">Print / Save as PDF</button></div>
+<h1>DarkMoon Security Assessment Report</h1>
+<div class="meta">Campaign: <b>{html_lib.escape(str(camp.get('name') or camp.get('target') or campaign_id))}</b> · ID: <code>{html_lib.escape(campaign_id)}</code> · Total Findings: <b>{len(vulns)}</b></div>
+<table><thead><tr><th>Severity</th><th>Title</th><th>Asset / Target</th><th>Triage</th><th>CWE</th></tr></thead>
+<tbody>{''.join(rows_html) or '<tr><td colspan="5">No findings recorded.</td></tr>'}</tbody></table>
+</body></html>"""
+    return HTMLResponse(doc_html)
+
+
+@app.post("/api/intel/suggest-agent")
+async def api_intel_suggest_agent(req: SuggestAgentRequest):
+    """Smart Target Profiler: recommends specialist agents & scope hints from target syntax."""
+    text = f"{req.target} {req.extra_prompt}".lower()
+    suggestions: List[Dict[str, str]] = []
+    surface = "Web / Full-Stack Target"
+    suggested_scope = "Run full discovery, prioritize authentication, access control, and high-impact exposure."
+
+    rules = [
+        (("wp-admin", "wordpress", "wp-content"), "wordpress", "WordPress CMS", "Focus on WordPress core, plugins, themes, XML-RPC, and user enumeration."),
+        (("graphql", "/gql"), "graphql", "GraphQL API", "Check introspection, authorization bypass, batching, and nested query depth."),
+        (("github.com", "github"), "github", "GitHub Repository / Org", "Inspect exposed secrets, workflow permissions, and branch protection gaps."),
+        (("gitlab",), "gitlab", "GitLab Instance / CI", "Inspect CI runners, token scopes, and public repository leaks."),
+        (("jenkins",), "jenkins", "Jenkins CI/CD", "Check unauthenticated endpoints, script console, and credential exposure."),
+        (("k8s", "kubernetes", ":6443", "kube"), "kubernetes", "Kubernetes Cluster", "Assess API server auth, RBAC misconfigurations, and workload isolation."),
+        (("aws", "amazonaws.com", "s3."), "aws", "AWS Cloud Surface", "Check IAM permissions, S3 bucket policies, and metadata/service exposure."),
+        (("azure", "azurewebsites.net", "entra"), "azure", "Azure / Entra ID", "Assess identity configuration, storage access, and app service hardening."),
+        (("gcp", "googleapis.com", "appspot.com"), "gcp", "Google Cloud Platform", "Inspect IAM roles, storage buckets, and exposed cloud endpoints."),
+        (("api.", "/api", "swagger", "openapi"), "nodejs-express-angular", "REST / Web API", "Focus on API authn/authz, IDOR/BOLA, mass assignment, and input validation."),
+        (("ollama", "openai", "v1/chat", "llm", "inference"), "llm", "AI / LLM Inference Endpoint", "Assess OWASP LLM Top 10 prompt handling, model boundary, and data leakage."),
+        (("drupal",), "drupal", "Drupal CMS", "Check Drupal core/module CVEs and permission configurations."),
+        (("joomla",), "joomla", "Joomla CMS", "Check Joomla components, admin exposure, and known CVEs."),
+        (("magento",), "magento", "Magento Storefront", "Inspect storefront APIs, admin routes, and payment/session security."),
+        (("docker", ":2375", ":2376"), "docker", "Docker Host / Engine", "Inspect exposed Docker daemon APIs and container privileges."),
+    ]
+
+    matched_ids = set()
+    for keywords, agent_id, surf, scope in rules:
+        if any(k in text for k in keywords) and agent_id not in matched_ids:
+            matched_ids.add(agent_id)
+            suggestions.append({"agent": agent_id, "reason": f"Terdeteksi pola {surf}"})
+            surface = surf
+            suggested_scope = scope
+
+    if re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", req.target) and not matched_ids:
+        surface = "IP / Network Host"
+        suggested_scope = "Enumerate exposed network services, ports, TLS configuration, and web/admin panels."
+        suggestions.append({"agent": "firewall-network", "reason": "Target berupa alamat IP langsung"})
+
+    # Always include the main autonomous orchestrator as primary recommendation
+    suggestions.insert(0, {"agent": "pentest", "reason": "Orchestrator utama (otomatis mendispatch specialist agent lain)"})
+    return {
+        "surface": surface,
+        "recommended_agent": suggestions[1]["agent"] if len(suggestions) > 1 and "full" not in text else "pentest",
+        "suggestions": suggestions[:4],
+        "suggested_scope": suggested_scope,
+    }
+
+
+@app.get("/api/intel/insights/{campaign_id}")
+async def api_intel_insights(campaign_id: str):
+    """Smart Risk & Executive Insights computed from real campaign findings & assets."""
+    if not _is_safe_id(campaign_id):
+        raise HTTPException(status_code=400, detail="Invalid campaign ID")
+    cmap = build_campaign_map(campaign_id=campaign_id)
+    if cmap.get("empty"):
+        return {"empty": True, "blast_radius": [], "quick_wins": [], "alerts": []}
+
+    weights = {"critical": 10, "high": 5, "medium": 2, "low": 1, "info": 0}
+    blast_radius = []
+    cwe_groups: Dict[str, Dict[str, Any]] = {}
+    unconfirmed_crit = 0
+
+    for a in cmap.get("assets") or []:
+        score = sum(weights.get(f.get("severity", "info"), 0) for f in a.get("findings") or [])
+        if score > 0:
+            blast_radius.append({
+                "asset_id": a["id"],
+                "label": a["label"],
+                "zone": a["zone"],
+                "risk_score": score,
+                "finding_count": a["finding_count"],
+                "critical": a["severity_counts"].get("critical", 0),
+                "high": a["severity_counts"].get("high", 0),
+            })
+        for f in a.get("findings") or []:
+            if f.get("severity") == "critical" and str(f.get("status") or "").upper() not in ("CONFIRMED", "EXPLOITED"):
+                unconfirmed_crit += 1
+            cwe = str(f.get("cwe") or f.get("category") or "General Hardening").strip()
+            g = cwe_groups.setdefault(cwe, {"key": cwe, "count": 0, "risk_reduction": 0, "sample_remediation": ""})
+            g["count"] += 1
+            g["risk_reduction"] += weights.get(f.get("severity", "info"), 0)
+            if not g["sample_remediation"] and (f.get("remediation") or f.get("recommendation")):
+                g["sample_remediation"] = str(f.get("remediation") or f.get("recommendation"))[:180]
+
+    blast_radius.sort(key=lambda x: x["risk_score"], reverse=True)
+    quick_wins = sorted(cwe_groups.values(), key=lambda x: (x["risk_reduction"], x["count"]), reverse=True)[:4]
+
+    alerts: List[Dict[str, str]] = []
+    if unconfirmed_crit > 0:
+        alerts.append({
+            "type": "warning",
+            "text": f"{unconfirmed_crit} temuan Critical masih berstatus unconfirmed — verifikasi raw evidence sebelum eskalasi.",
+        })
+    if blast_radius:
+        top = blast_radius[0]
+        alerts.append({
+            "type": "info",
+            "text": f"Asset paling berisiko: {top['label']} (risk score {top['risk_score']}, {top['critical']} critical, {top['high']} high).",
+        })
+
+    return {
+        "empty": False,
+        "blast_radius": blast_radius[:5],
+        "quick_wins": quick_wins,
+        "alerts": alerts,
+    }

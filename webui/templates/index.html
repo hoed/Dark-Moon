@@ -85,7 +85,7 @@
         </button>
 
         <!-- Live Logs & Runs -->
-        <button @click="view = 'logs'; loadScans()" title="Live Logs & Scan Runs"
+        <button @click="view = 'logs'; loadScans(); loadSessions()" title="Live Logs & Scan Runs"
                 :class="view === 'logs' ? 'bg-white/12 text-white' : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/5'"
                 class="relative w-10 h-10 rounded-xl flex items-center justify-center transition">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
@@ -477,28 +477,146 @@
           <div x-show="mapData.empty" x-cloak
                class="absolute inset-0 flex items-center justify-center pointer-events-none">
             <div class="pointer-events-auto dm-panel border rounded-2xl px-6 py-5 text-center max-w-sm shadow-2xl space-y-3">
-              <p class="text-sm font-semibold text-white">Belum ada data campaign</p>
-              <p class="text-xs text-zinc-400 leading-relaxed">Jalankan assessment pertama Anda untuk memetakan asset, findings, dan timeline secara otomatis dari local store DarkMoon.</p>
-              <button @click="showNewCampaign = true"
-                      class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition">
-                + New campaign
-              </button>
+              <template x-if="status.stats.active_scans > 0">
+                <div class="space-y-3">
+                  <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-medium">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span>Assessment sedang berjalan...</span>
+                  </div>
+                  <p class="text-xs text-zinc-400 leading-relaxed">Menunggu agen membuat campaign &amp; melaporkan asset/findings pertama ke local store. Peta akan otomatis terisi begitu data masuk.</p>
+                  <button @click="view = 'logs'"
+                          class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition">
+                    Lihat Live Logs
+                  </button>
+                </div>
+              </template>
+              <template x-if="status.stats.active_scans === 0">
+                <div class="space-y-3">
+                  <p class="text-sm font-semibold text-white">Belum ada data campaign</p>
+                  <p class="text-xs text-zinc-400 leading-relaxed">Jalankan assessment pertama Anda untuk memetakan asset, findings, dan timeline secara otomatis dari local store DarkMoon.</p>
+                  <button @click="showNewCampaign = true"
+                          class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition">
+                    + New campaign
+                  </button>
+                </div>
+              </template>
             </div>
           </div>
         </div>
 
         <!-- OVERVIEW TAB -->
         <div x-show="workspaceTab === 'overview'" x-cloak class="flex-1 overflow-y-auto dm-scroll px-6 pb-8 space-y-5">
+          <!-- Export & Smart Alerts Bar -->
+          <div x-show="mapData.campaign" x-cloak class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap gap-2">
+              <template x-for="(al, idx) in (insightsData.alerts || [])" :key="idx">
+                <div class="px-3 py-1.5 rounded-full text-xs border"
+                     :class="al.type === 'warning' ? 'bg-amber-500/10 border-amber-500/35 text-amber-200' : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200'"
+                     x-text="al.text"></div>
+              </template>
+            </div>
+            <div class="flex items-center gap-2">
+              <a :href="'/api/export/' + encodeURIComponent(mapData.campaign?.id || '') + '?format=csv'"
+                 class="px-3 py-1.5 rounded-full dm-panel border hover:border-zinc-500 text-xs text-zinc-200">Export CSV</a>
+              <a :href="'/api/export/' + encodeURIComponent(mapData.campaign?.id || '') + '?format=json'" target="_blank"
+                 class="px-3 py-1.5 rounded-full dm-panel border hover:border-zinc-500 text-xs text-zinc-200">Export JSON</a>
+              <a :href="'/api/export/' + encodeURIComponent(mapData.campaign?.id || '') + '?format=html'" target="_blank"
+                 class="px-3 py-1.5 rounded-full bg-white hover:bg-zinc-200 text-black text-xs font-semibold">Print / PDF</a>
+            </div>
+          </div>
+
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div class="dm-panel border rounded-2xl p-5">
               <p class="text-xs text-zinc-400">Executive Posture</p>
               <div class="mt-3 flex items-baseline gap-3">
                 <span class="text-4xl font-bold text-white" x-text="overviewData.executive?.score?.grade || '—'"></span>
-                <span class="text-sm text-zinc-400" x-text="overviewData.executive?.score?.label || 'Local Assessment'"></span>
+                <span class="text-sm text-zinc-400" x-text="overviewData.executive?.score?.grade_meaning || overviewData.executive?.score?.status_label || 'Local Assessment'"></span>
               </div>
-              <p class="text-xs text-zinc-500 mt-3" x-text="overviewData.executive?.coverage || 'Run an assessment to compute full executive metrics.'"></p>
+              <p class="text-xs text-zinc-500 mt-3" x-text="overviewData.executive?.headline || 'Run an assessment to compute full executive metrics.'"></p>
             </div>
-            <div class="lg:col-span-2 dm-panel border rounded-2xl p-5">
+
+            <!-- Smart Blast Radius & Quick Wins -->
+            <div class="lg:col-span-2 dm-panel border rounded-2xl p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-3">Blast Radius (Top Exposed Assets)</h3>
+                <div class="space-y-2">
+                  <template x-if="!(insightsData.blast_radius || []).length">
+                    <p class="text-xs text-zinc-500">Belum ada skor risiko asset.</p>
+                  </template>
+                  <template x-for="br in (insightsData.blast_radius || [])" :key="br.asset_id">
+                    <button @click="selectedAssetId = br.asset_id; workspaceTab = 'map'"
+                            class="w-full text-left dm-card border hover:border-zinc-500 rounded-xl p-2.5 transition">
+                      <div class="flex items-center justify-between text-xs">
+                        <span class="font-medium text-white truncate" x-text="br.label"></span>
+                        <span class="font-mono text-[#e04856] font-semibold shrink-0" x-text="'Risk ' + br.risk_score"></span>
+                      </div>
+                      <div class="mt-1.5 w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                        <div class="h-full bg-gradient-to-r from-[#f59038] to-[#e04856]"
+                             :style="`width:${Math.min(100, Math.max(12, br.risk_score * 3))}%`"></div>
+                      </div>
+                    </button>
+                  </template>
+                </div>
+              </div>
+              <div>
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-3">Smart Quick-Win Remediations</h3>
+                <div class="space-y-2">
+                  <template x-if="!(insightsData.quick_wins || []).length">
+                    <p class="text-xs text-zinc-500">Belum ada rekomendasi prioritas.</p>
+                  </template>
+                  <template x-for="qw in (insightsData.quick_wins || [])" :key="qw.key">
+                    <div class="dm-card border rounded-xl p-2.5">
+                      <div class="flex items-center justify-between gap-2 text-xs">
+                        <span class="font-mono font-semibold text-cyan-300 truncate" x-text="qw.key"></span>
+                        <span class="text-[10px] text-emerald-300 shrink-0" x-text="qw.count + ' findings · -' + qw.risk_reduction + ' risk'"></span>
+                      </div>
+                      <p x-show="qw.sample_remediation" class="text-[11px] text-zinc-400 mt-1 line-clamp-2" x-text="qw.sample_remediation"></p>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive Attack Path Graph -->
+          <div class="dm-panel border rounded-2xl p-5">
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h3 class="text-sm font-semibold text-white">Interactive Attack Paths Graph</h3>
+                <p class="text-[11px] text-zinc-500">Visualisasi alur serangan dari attack_paths_local (klik node untuk detail)</p>
+              </div>
+              <span class="text-xs text-zinc-400" x-text="(overviewData.attack_paths || []).length + ' path(s)'"></span>
+            </div>
+            <template x-if="!(overviewData.attack_paths || []).length">
+              <p class="text-xs text-zinc-500 py-6 text-center">Belum ada attack path terdeteksi pada campaign ini.</p>
+            </template>
+            <div x-show="(overviewData.attack_paths || []).length > 0" class="space-y-3">
+              <template x-for="(ap, idx) in (overviewData.attack_paths || [])" :key="idx">
+                <div class="dm-card border rounded-xl p-4 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-semibold text-white" x-text="ap.title || ap.label || ('Attack Path #' + (idx+1))"></span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                          x-text="ap.provenance || ap.kind || 'Possible Attack Path'"></span>
+                  </div>
+                  <!-- Horizontal Flow Nodes -->
+                  <div class="flex items-center gap-2 overflow-x-auto dm-scroll pb-1">
+                    <template x-for="(step, sidx) in (ap.steps || [{label: ap.title || 'Start'}])" :key="sidx">
+                      <div class="flex items-center gap-2 shrink-0">
+                        <div class="px-3 py-2 rounded-xl bg-[#0a0b0f] border border-[#2b2f3c] text-xs max-w-[220px]">
+                          <p class="text-[10px] text-zinc-500 font-mono" x-text="'Step ' + (sidx + 1)"></p>
+                          <p class="text-zinc-100 font-medium truncate" x-text="step.label || step.title || step.node || step.finding_title || String(step)"></p>
+                        </div>
+                        <span x-show="sidx < (ap.steps || []).length - 1" class="text-zinc-500 font-bold">→</span>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="dm-panel border rounded-2xl p-5">
               <h3 class="text-sm font-semibold text-white mb-3">Prioritized Treatment Plan</h3>
               <div class="space-y-2">
                 <template x-if="!(overviewData.treatment_plan || []).length">
@@ -507,32 +625,12 @@
                 <template x-for="(tp, i) in (overviewData.treatment_plan || [])" :key="i">
                   <div class="dm-card border rounded-xl p-3 flex items-start justify-between gap-3">
                     <div>
-                      <p class="text-xs font-semibold text-white" x-text="(tp.asset || tp.title || 'Action')"></p>
+                      <p class="text-xs font-semibold text-white" x-text="(tp.asset || tp.asset_label || tp.title || 'Action')"></p>
                       <p class="text-xs text-zinc-400 mt-0.5" x-text="tp.action || tp.summary || tp.description || ''"></p>
                     </div>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0"
                           :style="`background:${sevColor(tp.severity)}22; color:${sevColor(tp.severity)}`"
                           x-text="tp.severity || 'high'"></span>
-                  </div>
-                </template>
-              </div>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div class="dm-panel border rounded-2xl p-5">
-              <h3 class="text-sm font-semibold text-white mb-3">Attack Paths</h3>
-              <div class="space-y-2">
-                <template x-if="!(overviewData.attack_paths || []).length">
-                  <p class="text-xs text-zinc-500">Tidak ada attack path terdeteksi.</p>
-                </template>
-                <template x-for="(ap, i) in (overviewData.attack_paths || [])" :key="i">
-                  <div class="dm-card border rounded-xl p-3 flex items-center justify-between gap-3">
-                    <div>
-                      <p class="text-xs font-medium text-zinc-100" x-text="ap.title || ap.label || ('Path #' + (i+1))"></p>
-                      <p class="text-[11px] text-zinc-500 mt-0.5" x-text="(ap.kind || 'Possible Attack Path') + (ap.steps ? ' · ' + ap.steps + ' steps' : '')"></p>
-                    </div>
-                    <span class="text-[11px] font-semibold text-[#e04856]" x-text="ap.impact || ''"></span>
                   </div>
                 </template>
               </div>
@@ -546,8 +644,8 @@
                 </template>
                 <template x-for="(fw, i) in (overviewData.frameworks || [])" :key="i">
                   <div class="dm-card border rounded-xl p-3">
-                    <p class="text-xs font-semibold text-white" x-text="fw.name || fw.framework || 'Framework'"></p>
-                    <p class="text-[11px] text-zinc-400 mt-1" x-text="fw.status || 'Evaluated'"></p>
+                    <p class="text-xs font-semibold text-white" x-text="fw.label || fw.name || fw.framework || 'Framework'"></p>
+                    <p class="text-[11px] text-zinc-400 mt-1" x-text="fw.counts ? (fw.counts.weakness_observed + ' controls observed') : (fw.status || 'Evaluated')"></p>
                   </div>
                 </template>
               </div>
@@ -579,15 +677,15 @@
       </div>
 
       <div class="flex-1 grid grid-cols-1 lg:grid-cols-4 gap-4 min-h-0">
-        <!-- Runs List -->
-        <div class="dm-panel border rounded-2xl p-4 flex flex-col overflow-hidden">
-          <div class="flex items-center justify-between mb-3">
+        <!-- Runs & Past Sessions List -->
+        <div class="dm-panel border rounded-2xl p-4 flex flex-col overflow-hidden gap-3">
+          <div class="flex items-center justify-between">
             <span class="text-xs font-semibold text-zinc-300">Recent Runs</span>
-            <button @click="loadScans()" class="text-[11px] text-zinc-400 hover:text-white">Refresh</button>
+            <button @click="loadScans(); loadSessions()" class="text-[11px] text-zinc-400 hover:text-white">Refresh</button>
           </div>
           <div class="space-y-2 overflow-y-auto dm-scroll flex-1">
             <template x-if="scans.length === 0">
-              <p class="text-xs text-zinc-500 text-center py-8">Belum ada run. Klik "+ New campaign" untuk memulai.</p>
+              <p class="text-xs text-zinc-500 text-center py-4">Belum ada run aktif di sesi Web UI ini.</p>
             </template>
             <template x-for="s in scans" :key="s.id">
               <button @click="selectJob(s)"
@@ -602,11 +700,38 @@
                 <p class="text-[10px] text-zinc-500 font-mono mt-1 truncate" x-text="s.session_id || s.id"></p>
               </button>
             </template>
+
+            <div x-show="dbSessions.length > 0" x-cloak class="pt-3 mt-2 border-t border-[#23262f] space-y-1.5">
+              <p class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Saved OpenCode Sessions</p>
+              <template x-for="sess in dbSessions" :key="sess.id">
+                <div class="dm-card border rounded-xl p-2.5 space-y-1.5">
+                  <p class="text-[11px] font-mono text-zinc-200 truncate" x-text="sess.id"></p>
+                  <p class="text-[10px] text-zinc-500 truncate" x-text="sess.title || sess.slug"></p>
+                  <div class="flex gap-1.5 pt-0.5">
+                    <button @click="mcpSessionInput = sess.id; connectMcpLog()"
+                            class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[10px] text-zinc-200">MCP Log</button>
+                    <button @click="launchForm.session_id = sess.id; showNewCampaign = true"
+                            class="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-[10px] text-zinc-400">Resume</button>
+                  </div>
+                </div>
+              </template>
+            </div>
           </div>
         </div>
 
         <!-- Terminal Output -->
         <div class="lg:col-span-3 dm-panel border rounded-2xl flex flex-col overflow-hidden">
+          <!-- Smart Log Diagnostic Banner -->
+          <div x-show="activeJob && activeJob.diagnosis" x-cloak
+               class="px-4 py-3 border-b border-[#e04856]/30 bg-[#e04856]/10 flex items-center justify-between gap-3">
+            <div class="text-xs">
+              <p class="font-semibold text-[#ff7b86]" x-text="'⚡ Smart Diagnosis: ' + (activeJob?.diagnosis?.title || '')"></p>
+              <p class="text-zinc-300 mt-0.5" x-text="activeJob?.diagnosis?.detail || ''"></p>
+            </div>
+            <button @click="handleDiagnosticAction(activeJob.diagnosis.action)"
+                    class="shrink-0 px-3 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-zinc-200"
+                    x-text="activeJob?.diagnosis?.action_label || 'Perbaiki'"></button>
+          </div>
           <div class="px-4 py-2.5 border-b border-[#23262f] flex flex-wrap items-center justify-between gap-2 bg-[#0b0c10]">
             <span class="text-xs font-mono text-zinc-300" x-text="activeJob ? (activeJob.target + ' [' + activeJob.status + ']') : 'Terminal Output'"></span>
             <div class="flex items-center gap-2">
@@ -640,6 +765,13 @@
           <p class="text-xs text-zinc-400">Seluruh temuan dari local store DarkMoon</p>
         </div>
         <div class="flex items-center gap-2">
+          <select x-model="findingFilter.campaign_id" @change="loadFindings()"
+                  class="px-3 py-1.5 rounded-lg dm-panel border text-xs text-zinc-200">
+            <option value="">All Campaigns</option>
+            <template x-for="c in (mapData.other_campaigns || [])" :key="c.id">
+              <option :value="c.id" x-text="c.name"></option>
+            </template>
+          </select>
           <select x-model="findingFilter.severity" @change="loadFindings()"
                   class="px-3 py-1.5 rounded-lg dm-panel border text-xs text-zinc-200">
             <option value="all">All Severities</option>
@@ -820,15 +952,34 @@
             </div>
           </div>
 
-          <div class="pt-3 border-t border-[#23262f] flex items-center justify-between">
+          <div x-show="llmTestResult" x-cloak
+               class="p-3 rounded-xl border text-xs space-y-1.5"
+               :class="llmTestResult?.ok ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200' : 'bg-[#e04856]/10 border-[#e04856]/35 text-rose-200'">
+            <p class="font-medium" x-text="llmTestResult?.message"></p>
+            <div x-show="llmTestResult?.suggestions?.length" class="flex flex-wrap gap-1.5 pt-1">
+              <template x-for="sug in (llmTestResult?.suggestions || [])" :key="sug">
+                <button @click="llmForm.opencode_model = sug"
+                        class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px] text-white"
+                        x-text="'Pakai: ' + sug"></button>
+              </template>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-[#23262f] flex flex-wrap items-center justify-between gap-2">
             <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
               <input type="checkbox" x-model="llmForm.apply_now" class="rounded bg-zinc-900 border-zinc-700"/>
               <span>Recreate container <code class="text-cyan-400">opencode</code></span>
             </label>
-            <button @click="saveLlmSettings()" :disabled="savingLlm"
-                    class="px-5 py-2 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-semibold transition">
-              <span x-text="savingLlm ? 'Menyimpan...' : 'Simpan & Terapkan'"></span>
-            </button>
+            <div class="flex items-center gap-2">
+              <button @click="testLlmConnection()" :disabled="testingLlm"
+                      class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white text-xs font-semibold transition">
+                <span x-text="testingLlm ? 'Menguji...' : '⚡ Test Connection'"></span>
+              </button>
+              <button @click="saveLlmSettings()" :disabled="savingLlm"
+                      class="px-5 py-2 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-semibold transition">
+                <span x-text="savingLlm ? 'Menyimpan...' : 'Simpan & Terapkan'"></span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -853,9 +1004,47 @@
       <div class="space-y-3">
         <div>
           <label class="block text-xs text-zinc-400 mb-1">Target (Domain, URL, atau IP)</label>
-          <input type="text" x-model="launchForm.target" placeholder="contoh: example.com atau http://192.168.1.50:3000"
+          <input type="text" x-model="launchForm.target" @input.debounce.350ms="suggestAgent()"
+                 placeholder="contoh: https://api.example.com atau 192.168.1.50"
                  class="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0d] border border-[#262934] text-sm text-white focus:outline-none focus:border-white/50"/>
         </div>
+
+        <!-- Smart Target Profiler Suggestion Strip -->
+        <div x-show="agentSuggestion && launchForm.target.trim()" x-cloak
+             class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 space-y-2 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-cyan-300 font-semibold" x-text="'⚡ Smart Profiler: ' + (agentSuggestion?.surface || '')"></span>
+            <button @click="launchForm.extra_prompt = agentSuggestion.suggested_scope"
+                    class="text-[11px] text-cyan-200 underline hover:text-white">Pakai Scope</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <template x-for="s in (agentSuggestion?.suggestions || [])" :key="s.agent">
+              <button @click="launchForm.agent = s.agent"
+                      :class="launchForm.agent === s.agent ? 'bg-cyan-400 text-black font-semibold' : 'bg-white/10 text-zinc-200 hover:bg-white/20'"
+                      class="px-2.5 py-0.5 rounded-full text-[11px] transition"
+                      :title="s.reason"
+                      x-text="s.agent"></button>
+            </template>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-zinc-400 mb-1">Specialist Agent</label>
+            <select x-model="launchForm.agent"
+                    class="w-full px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-xs text-white focus:outline-none focus:border-white/50">
+              <template x-for="ag in agents" :key="ag.id">
+                <option :value="ag.id" x-text="ag.id === 'pentest' ? 'pentest (Full Orchestrator)' : ag.id"></option>
+              </template>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-zinc-400 mb-1">Model Override (opsional)</label>
+            <input type="text" x-model="launchForm.model" placeholder="default dari LLM Settings"
+                   class="w-full px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-xs text-white font-mono focus:outline-none focus:border-white/50"/>
+          </div>
+        </div>
+
         <div>
           <label class="block text-xs text-zinc-400 mb-1">Scope / Catatan Tambahan (opsional)</label>
           <input type="text" x-model="launchForm.extra_prompt" placeholder="mis. Focus on REST API endpoints"
@@ -908,6 +1097,31 @@
           <h4 class="text-zinc-400 font-semibold mb-1">Remediation</h4>
           <p class="text-zinc-200 leading-relaxed whitespace-pre-wrap" x-text="selectedFinding?.remediation || selectedFinding?.recommendation"></p>
         </div>
+        <!-- Analyst Triage Panel -->
+        <div class="dm-card border rounded-xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-semibold text-white">Analyst Triage &amp; Treatment Status</h4>
+            <span class="text-[10px] font-mono text-cyan-400"
+                  x-text="triageMap[selectedFinding?.id]?.status ? ('Saved: ' + triageMap[selectedFinding?.id].status) : 'open'"></span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <select x-model="triageForm.status" class="px-2.5 py-1.5 rounded-lg bg-[#090a0d] border border-[#262934] text-xs text-white">
+              <option value="open">Open</option>
+              <option value="in_progress">In Progress</option>
+              <option value="applied">Applied / Fixed</option>
+              <option value="risk_accepted">Risk Accepted</option>
+              <option value="false_positive">False Positive</option>
+            </select>
+            <input type="text" x-model="triageForm.by_role" placeholder="Role (mis. Security Lead)"
+                   class="px-2.5 py-1.5 rounded-lg bg-[#090a0d] border border-[#262934] text-xs text-white"/>
+          </div>
+          <div class="flex gap-2">
+            <input type="text" x-model="triageForm.note" placeholder="Catatan verifikasi / patch release..."
+                   class="flex-1 px-2.5 py-1.5 rounded-lg bg-[#090a0d] border border-[#262934] text-xs text-white"/>
+            <button @click="saveTriage()" class="px-3.5 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-black text-xs font-semibold">Simpan</button>
+          </div>
+        </div>
+
         <div>
           <h4 class="text-zinc-400 font-semibold mb-1">Raw Evidence / Record</h4>
           <pre class="bg-[#050608] border border-[#23262f] rounded-xl p-3 overflow-x-auto font-mono text-[11px] text-[#46c6d9]"
@@ -1069,21 +1283,29 @@
         },
         mapData: { empty: true, campaign: null, zones: [], assets: [], other_campaigns: [], max_minute: 50 },
         overviewData: {},
+        insightsData: { blast_radius: [], quick_wins: [], alerts: [] },
+        triageMap: {},
+        triageForm: { status: 'open', by_role: 'Security Analyst', note: '' },
+        agents: [{ id: 'pentest', name: 'Pentest' }],
+        agentSuggestion: null,
+        testingLlm: false,
+        llmTestResult: null,
         selectedAssetId: null,
         railSeverityFilter: 'all',
         selectedFinding: null,
         mcpBootLog: '',
         searchResults: [],
-        launchForm: { target: '', extra_prompt: '', session_id: '' },
+        launchForm: { target: '', extra_prompt: '', session_id: '', agent: 'pentest', model: '' },
         launching: false,
         dockerBusy: false,
         scans: [],
+        dbSessions: [],
         activeJob: null,
         terminalLines: [],
         ws: null,
         mcpSessionInput: '',
         findings: [],
-        findingFilter: { severity: 'all', q: '' },
+        findingFilter: { campaign_id: '', severity: 'all', q: '' },
         reports: [],
         selectedReportName: '',
         selectedReportHtml: '',
@@ -1110,8 +1332,13 @@
         toast: { show: false, message: '', type: 'success' },
 
         async init() {
-          await Promise.all([this.refreshStatus(), this.loadMap(), this.loadScans()]);
-          setInterval(() => this.refreshStatus(), 12000);
+          await Promise.all([this.refreshStatus(), this.loadMap(), this.loadScans(), this.loadSessions(), this.loadAgents()]);
+          setInterval(async () => {
+            await this.refreshStatus();
+            if (this.status.stats.active_scans > 0) {
+              await this.loadMap(this.mapData.campaign?.id || null);
+            }
+          }, 5000);
         },
 
         sevColor(s) { return SEV_COLORS[(s || 'info').toLowerCase()] || SEV_COLORS.info; },
@@ -1333,8 +1560,70 @@
         async loadOverview() {
           const cid = this.mapData.campaign?.id;
           if (!cid) return;
-          const res = await fetch(`/api/overview/${encodeURIComponent(cid)}`);
-          if (res.ok) this.overviewData = await res.json();
+          const [ovRes, inRes, trRes] = await Promise.all([
+            fetch(`/api/overview/${encodeURIComponent(cid)}`),
+            fetch(`/api/intel/insights/${encodeURIComponent(cid)}`),
+            fetch(`/api/triage/${encodeURIComponent(cid)}`),
+          ]);
+          if (ovRes.ok) this.overviewData = await ovRes.json();
+          if (inRes.ok) this.insightsData = await inRes.json();
+          if (trRes.ok) this.triageMap = (await trRes.json()).triage || {};
+        },
+
+        async loadAgents() {
+          const res = await fetch('/api/agents');
+          if (res.ok) this.agents = (await res.json()).agents || this.agents;
+        },
+
+        async suggestAgent() {
+          if (!this.launchForm.target.trim()) { this.agentSuggestion = null; return; }
+          const res = await fetch('/api/intel/suggest-agent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ target: this.launchForm.target, extra_prompt: this.launchForm.extra_prompt })
+          });
+          if (res.ok) this.agentSuggestion = await res.json();
+        },
+
+        handleDiagnosticAction(action) {
+          if (action === 'settings') { this.view = 'settings'; this.loadLlmSettings(); }
+          else if (action === 'docker') { this.showDockerModal = true; this.refreshStatus(); }
+        },
+
+        async testLlmConnection() {
+          this.testingLlm = true;
+          this.llmTestResult = null;
+          try {
+            const res = await fetch('/api/settings/llm/test', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(this.llmForm)
+            });
+            this.llmTestResult = await res.json();
+          } catch (e) {
+            this.llmTestResult = { ok: false, message: e.message };
+          } finally { this.testingLlm = false; }
+        },
+
+        async saveTriage() {
+          const f = this.selectedFinding;
+          if (!f) return;
+          const cid = f.campaign_id || this.mapData.campaign?.id;
+          if (!cid) return;
+          const res = await fetch(`/api/triage/${encodeURIComponent(cid)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              finding_id: f.id,
+              status: this.triageForm.status,
+              by_role: this.triageForm.by_role,
+              note: this.triageForm.note,
+            })
+          });
+          if (res.ok) {
+            this.triageMap = (await res.json()).triage || {};
+            this.showToast('Status triage tersimpan.');
+          }
         },
 
         async startDockerStack() {
@@ -1350,6 +1639,11 @@
         async loadScans() {
           const res = await fetch('/api/scans');
           if (res.ok) this.scans = (await res.json()).scans || [];
+        },
+
+        async loadSessions() {
+          const res = await fetch('/api/sessions');
+          if (res.ok) this.dbSessions = (await res.json()).sessions || [];
         },
 
         async launchScan() {
@@ -1439,6 +1733,7 @@
 
         async loadFindings() {
           const params = new URLSearchParams();
+          if (this.findingFilter.campaign_id) params.set('campaign_id', this.findingFilter.campaign_id);
           if (this.findingFilter.severity !== 'all') params.set('severity', this.findingFilter.severity);
           if (this.findingFilter.q.trim()) params.set('q', this.findingFilter.q.trim());
           const res = await fetch('/api/findings?' + params.toString());
