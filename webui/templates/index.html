@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DarkMoon — Web Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            dm: {
+              bg: '#090d16',
+              panel: '#111827',
+              card: '#161f31',
+              border: '#24314a',
+              accent: '#3b82f6',
+              cyan: '#06b6d4',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    [x-cloak] { display: none !important; }
+    .terminal-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .terminal-scroll::-webkit-scrollbar-track { background: #0a0f1c; }
+    .terminal-scroll::-webkit-scrollbar-thumb { background: #263552; border-radius: 4px; }
+    .markdown-body h1 { font-size: 1.5rem; font-weight: 700; margin: 1rem 0 0.5rem; color: #f8fafc; }
+    .markdown-body h2 { font-size: 1.25rem; font-weight: 600; margin: 1.25rem 0 0.5rem; color: #e2e8f0; border-bottom: 1px solid #24314a; padding-bottom: 0.25rem; }
+    .markdown-body h3 { font-size: 1.05rem; font-weight: 600; margin: 1rem 0 0.4rem; color: #cbd5e1; }
+    .markdown-body p { margin: 0.5rem 0; line-height: 1.6; color: #cbd5e1; }
+    .markdown-body pre { background: #070b14; border: 1px solid #24314a; border-radius: 0.5rem; padding: 0.75rem; overflow-x: auto; margin: 0.75rem 0; }
+    .markdown-body code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; color: #38bdf8; }
+    .markdown-body pre code { color: #e2e8f0; }
+    .markdown-body ul, .markdown-body ol { margin: 0.5rem 0 0.5rem 1.25rem; list-style: disc; color: #cbd5e1; }
+    .markdown-body table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.875rem; }
+    .markdown-body th, .markdown-body td { border: 1px solid #24314a; padding: 0.4rem 0.6rem; text-align: left; }
+    .markdown-body th { background: #161f31; color: #f1f5f9; }
+  </style>
+</head>
+<body class="bg-dm-bg text-slate-200 min-h-screen antialiased" x-data="darkmoonApp()" x-init="init()">
+
+  <div class="flex min-h-screen">
+    <!-- Sidebar -->
+    <aside class="w-64 bg-dm-panel border-r border-dm-border flex flex-col shrink-0">
+      <div class="px-5 py-5 border-b border-dm-border flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-600 to-cyan-500 flex items-center justify-center font-bold text-white shadow-lg shadow-blue-900/40">
+          DM
+        </div>
+        <div>
+          <h1 class="font-bold text-base tracking-tight text-white">DarkMoon</h1>
+          <p class="text-[11px] text-slate-400">Community Web Console</p>
+        </div>
+      </div>
+
+      <nav class="p-3 space-y-1 flex-1">
+        <button @click="tab = 'launcher'"
+                :class="tab === 'launcher' ? 'bg-blue-600/20 text-blue-300 border-blue-500/40' : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 border-transparent'"
+                class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg border text-sm font-medium transition">
+          <span class="flex items-center gap-2.5">
+            <span>🚀</span> Launch &amp; Live Log
+          </span>
+          <span x-show="status.stats.active_scans > 0" x-cloak
+                class="px-1.5 py-0.5 text-[10px] rounded-full bg-emerald-500/20 text-emerald-300 font-semibold animate-pulse"
+                x-text="status.stats.active_scans"></span>
+        </button>
+
+        <button @click="tab = 'findings'; loadFindings()"
+                :class="tab === 'findings' ? 'bg-blue-600/20 text-blue-300 border-blue-500/40' : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 border-transparent'"
+                class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg border text-sm font-medium transition">
+          <span class="flex items-center gap-2.5">
+            <span>🛡️</span> Findings
+          </span>
+          <span class="px-1.5 py-0.5 text-[11px] rounded bg-slate-800 text-slate-300" x-text="status.stats.findings"></span>
+        </button>
+
+        <button @click="tab = 'reports'; loadReports()"
+                :class="tab === 'reports' ? 'bg-blue-600/20 text-blue-300 border-blue-500/40' : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 border-transparent'"
+                class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg border text-sm font-medium transition">
+          <span class="flex items-center gap-2.5">
+            <span>📄</span> Reports
+          </span>
+          <span class="px-1.5 py-0.5 text-[11px] rounded bg-slate-800 text-slate-300" x-text="status.stats.reports"></span>
+        </button>
+
+        <button @click="tab = 'settings'; loadLlmSettings()"
+                :class="tab === 'settings' ? 'bg-blue-600/20 text-blue-300 border-blue-500/40' : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 border-transparent'"
+                class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg border text-sm font-medium transition">
+          <span class="flex items-center gap-2.5">
+            <span>⚙️</span> LLM Settings
+          </span>
+          <span x-show="status.llm.warnings && status.llm.warnings.length > 0" x-cloak
+                class="w-2 h-2 rounded-full bg-amber-400" title="Configuration warning"></span>
+        </button>
+      </nav>
+
+      <!-- Docker Quick Status -->
+      <div class="p-4 border-t border-dm-border bg-slate-950/40 text-xs space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Docker Stack</span>
+          <button @click="refreshStatus()" class="text-blue-400 hover:text-blue-300 text-[11px]">Refresh</button>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-300">opencode</span>
+          <span :class="status.docker.containers.opencode.running ? 'text-emerald-400' : 'text-rose-400'"
+                class="font-mono text-[11px]"
+                x-text="status.docker.containers.opencode.running ? '● running' : '○ stopped'"></span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-300">darkmoon</span>
+          <span :class="status.docker.containers.darkmoon.running ? 'text-emerald-400' : 'text-rose-400'"
+                class="font-mono text-[11px]"
+                x-text="status.docker.containers.darkmoon.running ? '● running' : '○ stopped'"></span>
+        </div>
+        <button @click="startDockerStack()" :disabled="dockerBusy"
+                class="w-full mt-1 py-1.5 px-2.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 font-medium transition text-[11px]">
+          <span x-text="dockerBusy ? 'Starting stack...' : 'Start / Sync Containers'"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col min-w-0">
+      <!-- Top Warning Banner if LLM misconfigured -->
+      <div x-show="status.llm.warnings && status.llm.warnings.length > 0" x-cloak
+           class="bg-amber-500/10 border-b border-amber-500/30 px-6 py-3 flex items-center justify-between gap-4">
+        <div class="text-xs text-amber-200 space-y-0.5">
+          <p class="font-semibold text-amber-300">⚠️ Konfigurasi LLM perlu diperbaiki sebelum menjalankan scan:</p>
+          <template x-for="w in status.llm.warnings" :key="w">
+            <p class="text-amber-200/90" x-text="'• ' + w"></p>
+          </template>
+        </div>
+        <button @click="tab = 'settings'; loadLlmSettings()"
+                class="shrink-0 px-3 py-1.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-medium border border-amber-500/40">
+          Buka LLM Settings
+        </button>
+      </div>
+
+      <!-- Toast Notification -->
+      <div x-show="toast.show" x-cloak x-transition
+           class="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-lg shadow-xl border text-sm max-w-md"
+           :class="toast.type === 'error' ? 'bg-rose-950/95 border-rose-500/50 text-rose-100' : 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100'">
+        <div class="flex items-center justify-between gap-3">
+          <span x-text="toast.message"></span>
+          <button @click="toast.show = false" class="text-xs opacity-70 hover:opacity-100">✕</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: LAUNCHER & LIVE LOG -->
+      <section x-show="tab === 'launcher'" class="p-6 space-y-6 flex-1 flex flex-col min-h-0">
+        <!-- Stats Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div class="bg-dm-card border border-dm-border rounded-xl p-4">
+            <p class="text-xs text-slate-400">Active LLM</p>
+            <p class="mt-1 text-sm font-semibold text-white truncate" x-text="status.llm.model ? (status.llm.provider + ' / ' + status.llm.model) : 'Not Configured'"></p>
+            <p class="mt-0.5 text-[11px] text-slate-400 capitalize" x-text="'Mode: ' + status.llm.mode"></p>
+          </div>
+          <div class="bg-dm-card border border-dm-border rounded-xl p-4">
+            <p class="text-xs text-slate-400">Total Campaigns</p>
+            <p class="mt-1 text-2xl font-bold text-white" x-text="status.stats.campaigns"></p>
+            <p class="mt-0.5 text-[11px] text-slate-400" x-text="status.stats.active_scans + ' running now'"></p>
+          </div>
+          <div class="bg-dm-card border border-dm-border rounded-xl p-4">
+            <p class="text-xs text-slate-400">Total Findings</p>
+            <p class="mt-1 text-2xl font-bold text-white" x-text="status.stats.findings"></p>
+            <div class="mt-1 flex gap-2 text-[11px]">
+              <span class="text-rose-400" x-text="'C:' + (status.stats.severity.critical || 0)"></span>
+              <span class="text-orange-400" x-text="'H:' + (status.stats.severity.high || 0)"></span>
+              <span class="text-amber-300" x-text="'M:' + (status.stats.severity.medium || 0)"></span>
+              <span class="text-sky-400" x-text="'L:' + (status.stats.severity.low || 0)"></span>
+            </div>
+          </div>
+          <div class="bg-dm-card border border-dm-border rounded-xl p-4">
+            <p class="text-xs text-slate-400">Markdown Reports</p>
+            <p class="mt-1 text-2xl font-bold text-white" x-text="status.stats.reports"></p>
+            <p class="mt-0.5 text-[11px] text-slate-400">Saved in ./reports</p>
+          </div>
+        </div>
+
+        <!-- Launch Form + Recent Scans -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div class="lg:col-span-2 bg-dm-card border border-dm-border rounded-xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-semibold text-white">Launch New Assessment</h2>
+              <span class="text-[11px] text-slate-400">Authorized targets only</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div class="md:col-span-2">
+                <label class="block text-xs text-slate-400 mb-1">Target (Domain, URL, atau IP)</label>
+                <input type="text" x-model="launchForm.target" placeholder="contoh: example.com atau http://192.168.1.50:3000"
+                       class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Instruksi Tambahan / Scope (opsional)</label>
+                <input type="text" x-model="launchForm.extra_prompt" placeholder="mis. Focus on web API & auth bypass"
+                       class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Resume Session ID (opsional)</label>
+                <input type="text" x-model="launchForm.session_id" placeholder="ses_xxxxx"
+                       class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+              </div>
+            </div>
+            <div class="flex items-center gap-3 pt-1">
+              <button @click="launchScan()" :disabled="launching || !launchForm.target.trim()"
+                      class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-semibold transition flex items-center gap-2">
+                <span>▶</span>
+                <span x-text="launching ? 'Launching...' : 'Launch Pentest'"></span>
+              </button>
+              <button x-show="activeJob && activeJob.status === 'running'" x-cloak
+                      @click="stopScan(activeJob.id)"
+                      class="px-4 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 text-sm font-medium transition">
+                ■ Stop Active Scan
+              </button>
+            </div>
+          </div>
+
+          <!-- Recent Scans -->
+          <div class="bg-dm-card border border-dm-border rounded-xl p-5 flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-sm font-semibold text-white">Recent Runs</h2>
+              <button @click="loadScans()" class="text-xs text-blue-400 hover:text-blue-300">Refresh</button>
+            </div>
+            <div class="space-y-2 overflow-y-auto max-h-44 flex-1">
+              <template x-if="scans.length === 0">
+                <p class="text-xs text-slate-500 py-6 text-center">Belum ada scan yang dijalankan dari Web UI.</p>
+              </template>
+              <template x-for="s in scans" :key="s.id">
+                <button @click="selectJob(s)"
+                        :class="activeJob && activeJob.id === s.id ? 'bg-blue-600/20 border-blue-500/50' : 'bg-slate-900/60 border-dm-border hover:bg-slate-800/60'"
+                        class="w-full text-left p-2.5 rounded-lg border transition">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-semibold text-slate-200 truncate" x-text="s.target"></span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded font-mono uppercase"
+                          :class="{
+                            'bg-emerald-500/20 text-emerald-300': s.status === 'running' || s.status === 'completed',
+                            'bg-rose-500/20 text-rose-300': s.status === 'failed',
+                            'bg-amber-500/20 text-amber-300': s.status === 'stopped'
+                          }"
+                          x-text="s.status"></span>
+                  </div>
+                  <p class="text-[10px] text-slate-400 font-mono mt-1 truncate" x-text="s.session_id ? 'Session: ' + s.session_id : s.id"></p>
+                </button>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Terminal Stream -->
+        <div class="bg-dm-card border border-dm-border rounded-xl flex-1 flex flex-col min-h-[320px] overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-dm-border bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-3">
+              <span class="text-xs font-semibold text-slate-200">Live Output Terminal</span>
+              <span x-show="activeJob" x-cloak class="text-[11px] font-mono text-cyan-400"
+                    x-text="activeJob ? (activeJob.target + ' (' + activeJob.status + ')') : ''"></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input type="text" x-model="mcpSessionInput" placeholder="MCP --log session_id"
+                     class="px-2.5 py-1 rounded bg-slate-900 border border-dm-border text-xs font-mono text-slate-200 w-44 focus:outline-none focus:border-cyan-500" />
+              <button @click="connectMcpLog()" class="px-2.5 py-1 rounded bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-xs">
+                Stream MCP Log
+              </button>
+              <button @click="terminalLines = []" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">
+                Clear
+              </button>
+            </div>
+          </div>
+          <div x-ref="terminalBox" class="terminal-scroll flex-1 bg-[#070b14] p-4 font-mono text-xs leading-relaxed overflow-y-auto space-y-0.5">
+            <template x-if="terminalLines.length === 0">
+              <p class="text-slate-500">Siap menjalankan DarkMoon. Masukkan target di atas lalu klik "Launch Pentest" untuk melihat output secara live...</p>
+            </template>
+            <template x-for="(line, idx) in terminalLines" :key="idx">
+              <div class="whitespace-pre-wrap break-words"
+                   :class="line.includes('❌') || line.toLowerCase().includes('error') ? 'text-rose-400' : (line.startsWith('[webui]') ? 'text-cyan-400' : 'text-slate-300')"
+                   x-text="line"></div>
+            </template>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: FINDINGS EXPLORER -->
+      <section x-show="tab === 'findings'" x-cloak class="p-6 space-y-5 flex-1">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-white">Findings Explorer</h2>
+            <p class="text-xs text-slate-400">Semua kerentanan dari hasil campaign lokal di darkmoon-settings/vulnerabilities</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select x-model="findingFilter.campaign_id" @change="loadFindings()"
+                    class="px-3 py-1.5 rounded-lg bg-dm-card border border-dm-border text-xs text-slate-200">
+              <option value="">All Campaigns</option>
+              <template x-for="c in campaigns" :key="c.id">
+                <option :value="c.id" x-text="(c.name || c.target || c.id) + ' (' + c.finding_count + ')'"></option>
+              </template>
+            </select>
+            <select x-model="findingFilter.severity" @change="loadFindings()"
+                    class="px-3 py-1.5 rounded-lg bg-dm-card border border-dm-border text-xs text-slate-200">
+              <option value="all">All Severities</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+              <option value="info">Info</option>
+            </select>
+            <input type="text" x-model="findingFilter.q" @input.debounce.300ms="loadFindings()" placeholder="Search title, CVE, host..."
+                   class="px-3 py-1.5 rounded-lg bg-dm-card border border-dm-border text-xs text-slate-200 w-52 focus:outline-none focus:border-blue-500" />
+            <button @click="loadFindings()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">Refresh</button>
+          </div>
+        </div>
+
+        <div class="bg-dm-card border border-dm-border rounded-xl overflow-hidden">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-950/70 text-slate-400 uppercase text-[10px] border-b border-dm-border">
+              <tr>
+                <th class="px-4 py-3">Severity</th>
+                <th class="px-4 py-3">Title</th>
+                <th class="px-4 py-3">Target / Asset</th>
+                <th class="px-4 py-3">Status</th>
+                <th class="px-4 py-3">Campaign</th>
+                <th class="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-dm-border/60">
+              <template x-if="findings.length === 0">
+                <tr>
+                  <td colspan="6" class="px-4 py-10 text-center text-slate-500">
+                    Belum ada findings yang tercatat. Jalankan assessment terlebih dahulu di tab Launch &amp; Live Log.
+                  </td>
+                </tr>
+              </template>
+              <template x-for="f in findings" :key="f.id">
+                <tr class="hover:bg-slate-800/40 transition cursor-pointer" @click="selectedFinding = f">
+                  <td class="px-4 py-3">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase"
+                          :class="severityClass(f.severity)"
+                          x-text="f.severity"></span>
+                  </td>
+                  <td class="px-4 py-3 font-medium text-slate-100" x-text="f.title || f.name || 'Untitled Finding'"></td>
+                  <td class="px-4 py-3 font-mono text-slate-300" x-text="f.target || f.asset || f.endpoint || f.url || '-'"></td>
+                  <td class="px-4 py-3 text-slate-300" x-text="f.status || f.qualification || '-'"></td>
+                  <td class="px-4 py-3 font-mono text-slate-400" x-text="f.campaign_id"></td>
+                  <td class="px-4 py-3 text-right">
+                    <button class="text-blue-400 hover:text-blue-300 font-medium">View Evidence</button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 3: REPORTS -->
+      <section x-show="tab === 'reports'" x-cloak class="p-6 flex-1 grid grid-cols-1 lg:grid-cols-4 gap-6 min-h-0">
+        <div class="bg-dm-card border border-dm-border rounded-xl p-4 flex flex-col">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-white">Reports (./reports)</h2>
+            <button @click="loadReports()" class="text-xs text-blue-400 hover:text-blue-300">Refresh</button>
+          </div>
+          <div class="space-y-1.5 overflow-y-auto flex-1">
+            <template x-if="reports.length === 0">
+              <p class="text-xs text-slate-500 py-6 text-center">Belum ada file laporan Markdown.</p>
+            </template>
+            <template x-for="r in reports" :key="r.name">
+              <button @click="openReport(r.name)"
+                      :class="selectedReportName === r.name ? 'bg-blue-600/20 border-blue-500/50 text-blue-200' : 'bg-slate-900/50 border-dm-border text-slate-300 hover:bg-slate-800'"
+                      class="w-full text-left p-2.5 rounded-lg border text-xs transition">
+                <p class="font-mono truncate" x-text="r.name"></p>
+                <p class="text-[10px] text-slate-400 mt-0.5" x-text="(r.size / 1024).toFixed(1) + ' KB'"></p>
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <div class="lg:col-span-3 bg-dm-card border border-dm-border rounded-xl p-6 overflow-y-auto max-h-[82vh]">
+          <template x-if="!selectedReportHtml">
+            <div class="text-center text-slate-500 py-16 text-sm">
+              Pilih laporan di sebelah kiri untuk membaca isi laporan Markdown.
+            </div>
+          </template>
+          <template x-if="selectedReportHtml">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-4 border-b border-dm-border">
+                <span class="font-mono text-xs text-cyan-400" x-text="selectedReportName"></span>
+                <a :href="'/api/reports/' + encodeURIComponent(selectedReportName)" :download="selectedReportName"
+                   class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">Download .md</a>
+              </div>
+              <div class="markdown-body text-sm" x-html="selectedReportHtml"></div>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      <!-- TAB 4: LLM SETTINGS -->
+      <section x-show="tab === 'settings'" x-cloak class="p-6 max-w-3xl space-y-6">
+        <div>
+          <h2 class="text-lg font-bold text-white">LLM Provider Settings (.opencode.env)</h2>
+          <p class="text-xs text-slate-400 mt-1">Atur API key dan model yang digunakan oleh container <code class="text-cyan-400">opencode</code>.</p>
+        </div>
+
+        <!-- Quick Presets -->
+        <div class="flex flex-wrap gap-2">
+          <button @click="applyPreset('anthropic')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-dm-border">
+            Preset: Anthropic Claude Opus 4.6
+          </button>
+          <button @click="applyPreset('openrouter')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-dm-border">
+            Preset: OpenRouter (Claude / DeepSeek)
+          </button>
+          <button @click="applyPreset('openai')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-dm-border">
+            Preset: OpenAI
+          </button>
+          <button @click="applyPreset('local')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-dm-border">
+            Preset: Local OpenAI-Compatible
+          </button>
+        </div>
+
+        <div class="bg-dm-card border border-dm-border rounded-xl p-6 space-y-4">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1.5">Provider Mode</label>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <template x-for="m in [{id:'cloud',label:'Cloud API'},{id:'local',label:'Local / Custom'},{id:'anthropic',label:'On-Prem Anthropic'},{id:'azure',label:'Azure AI'}]" :key="m.id">
+                <button type="button" @click="llmForm.mode = m.id"
+                        :class="llmForm.mode === m.id ? 'bg-blue-600 text-white border-blue-500' : 'bg-slate-900 text-slate-300 border-dm-border hover:bg-slate-800'"
+                        class="py-2 px-3 rounded-lg border text-xs font-medium transition" x-text="m.label"></button>
+              </template>
+            </div>
+          </div>
+
+          <!-- Cloud Mode -->
+          <div x-show="llmForm.mode === 'cloud'" class="space-y-3 pt-2">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Provider Name (mis. anthropic, openrouter, openai)</label>
+              <input type="text" x-model="llmForm.openrouter_provider" placeholder="anthropic"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Model ID</label>
+              <input type="text" x-model="llmForm.opencode_model" placeholder="claude-opus-4-6"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">
+                API Key <span x-show="status.llm.has_api_key" class="text-emerald-400">(sudah tersimpan — kosongkan jika tidak ingin mengubah)</span>
+              </label>
+              <input type="password" x-model="llmForm.openrouter_api_key" placeholder="sk-..."
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+          </div>
+
+          <!-- Local Mode -->
+          <div x-show="llmForm.mode === 'local'" class="space-y-3 pt-2">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Provider ID</label>
+                <input type="text" x-model="llmForm.local_provider_id" placeholder="ollama"
+                       class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Display Name</label>
+                <input type="text" x-model="llmForm.local_provider_name" placeholder="Ollama (local)"
+                       class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Base URL (gunakan IP LAN host, jangan localhost!)</label>
+              <input type="text" x-model="llmForm.local_base_url" placeholder="http://192.168.1.10:11434/v1"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Model Name</label>
+              <input type="text" x-model="llmForm.local_model" placeholder="qwen2.5-coder:32b"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">API Key (opsional)</label>
+              <input type="password" x-model="llmForm.local_api_key" placeholder="(kosongkan jika tidak perlu)"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+          </div>
+
+          <!-- On-prem Anthropic -->
+          <div x-show="llmForm.mode === 'anthropic'" class="space-y-3 pt-2">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Anthropic Base URL</label>
+              <input type="text" x-model="llmForm.anthropic_base_url" placeholder="https://gateway.internal/anthropic"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Model ID</label>
+              <input type="text" x-model="llmForm.anthropic_model" placeholder="claude-opus-4-6"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Anthropic API Key</label>
+              <input type="password" x-model="llmForm.anthropic_api_key" placeholder="sk-ant-..."
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+          </div>
+
+          <!-- Azure Mode -->
+          <div x-show="llmForm.mode === 'azure'" class="space-y-3 pt-2">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Azure Resource Name</label>
+              <input type="text" x-model="llmForm.azure_resource_name" placeholder="my-azure-ai"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Deployment / Model Name</label>
+              <input type="text" x-model="llmForm.azure_model" placeholder="gpt-5"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Azure API Key</label>
+              <input type="password" x-model="llmForm.azure_api_key" placeholder="API key"
+                     class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-dm-border text-sm text-white font-mono" />
+            </div>
+          </div>
+
+          <div class="pt-2 flex items-center justify-between border-t border-dm-border">
+            <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input type="checkbox" x-model="llmForm.apply_now" class="rounded bg-slate-900 border-dm-border text-blue-600" />
+              <span>Recreate container <code class="text-cyan-400">opencode</code> setelah simpan</span>
+            </label>
+            <button @click="saveLlmSettings()" :disabled="savingLlm"
+                    class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-semibold transition">
+              <span x-text="savingLlm ? 'Menyimpan...' : 'Simpan Konfigurasi'"></span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Finding Evidence Modal -->
+  <div x-show="selectedFinding" x-cloak @keydown.escape.window="selectedFinding = null"
+       class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+    <div @click.outside="selectedFinding = null"
+         class="bg-dm-panel border border-dm-border rounded-xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-4 border-b border-dm-border flex items-center justify-between gap-4">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span x-show="selectedFinding" class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0"
+                :class="selectedFinding ? severityClass(selectedFinding.severity) : ''"
+                x-text="selectedFinding?.severity"></span>
+          <h3 class="font-bold text-white truncate" x-text="selectedFinding?.title || selectedFinding?.name || 'Finding Detail'"></h3>
+        </div>
+        <button @click="selectedFinding = null" class="text-slate-400 hover:text-white text-lg">✕</button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-4 text-xs" x-show="selectedFinding">
+        <div class="grid grid-cols-2 gap-3 bg-slate-950/60 p-3 rounded-lg border border-dm-border">
+          <div><span class="text-slate-400">Target / Asset:</span> <span class="font-mono text-slate-200" x-text="selectedFinding?.target || selectedFinding?.asset || selectedFinding?.endpoint || '-'"></span></div>
+          <div><span class="text-slate-400">Status:</span> <span class="text-slate-200" x-text="selectedFinding?.status || selectedFinding?.qualification || '-'"></span></div>
+          <div><span class="text-slate-400">CVSS / CWE:</span> <span class="font-mono text-slate-200" x-text="(selectedFinding?.cvss_score || '-') + ' / ' + (selectedFinding?.cwe || '-')"></span></div>
+          <div><span class="text-slate-400">Campaign:</span> <span class="font-mono text-slate-200" x-text="selectedFinding?.campaign_id"></span></div>
+        </div>
+        <div x-show="selectedFinding?.description">
+          <h4 class="text-slate-400 font-semibold mb-1">Description</h4>
+          <p class="text-slate-200 leading-relaxed whitespace-pre-wrap" x-text="selectedFinding?.description"></p>
+        </div>
+        <div x-show="selectedFinding?.remediation || selectedFinding?.recommendation">
+          <h4 class="text-slate-400 font-semibold mb-1">Remediation</h4>
+          <p class="text-slate-200 leading-relaxed whitespace-pre-wrap" x-text="selectedFinding?.remediation || selectedFinding?.recommendation"></p>
+        </div>
+        <div>
+          <h4 class="text-slate-400 font-semibold mb-1">Raw Evidence / JSON</h4>
+          <pre class="bg-[#070b14] border border-dm-border rounded-lg p-3 overflow-x-auto font-mono text-[11px] text-cyan-200"
+               x-text="formatEvidence(selectedFinding)"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function darkmoonApp() {
+      return {
+        tab: 'launcher',
+        status: {
+          docker: { available: false, containers: { darkmoon: { running: false }, opencode: { running: false } } },
+          llm: { mode: 'unconfigured', provider: '', model: '', has_api_key: false, warnings: [] },
+          stats: { campaigns: 0, findings: 0, severity: {}, reports: 0, active_scans: 0 }
+        },
+        launchForm: { target: '', extra_prompt: '', session_id: '' },
+        launching: false,
+        dockerBusy: false,
+        scans: [],
+        activeJob: null,
+        terminalLines: [],
+        ws: null,
+        mcpSessionInput: '',
+        campaigns: [],
+        findings: [],
+        findingFilter: { campaign_id: '', severity: 'all', q: '' },
+        selectedFinding: null,
+        reports: [],
+        selectedReportName: '',
+        selectedReportHtml: '',
+        savingLlm: false,
+        llmForm: {
+          mode: 'cloud',
+          openrouter_provider: 'anthropic',
+          openrouter_api_key: '',
+          opencode_model: 'claude-opus-4-6',
+          local_provider_id: 'ollama',
+          local_provider_name: 'Ollama (local)',
+          local_base_url: '',
+          local_model: '',
+          local_api_key: '',
+          anthropic_base_url: '',
+          anthropic_api_key: '',
+          anthropic_model: '',
+          azure_resource_name: '',
+          azure_api_key: '',
+          azure_model: '',
+          azure_use_completion_urls: false,
+          apply_now: true
+        },
+        toast: { show: false, message: '', type: 'success' },
+
+        async init() {
+          await Promise.all([this.refreshStatus(), this.loadScans(), this.loadCampaigns()]);
+          setInterval(() => this.refreshStatus(), 10000);
+        },
+
+        showToast(message, type = 'success') {
+          this.toast = { show: true, message, type };
+          setTimeout(() => { this.toast.show = false; }, 5000);
+        },
+
+        async refreshStatus() {
+          try {
+            const res = await fetch('/api/status');
+            if (res.ok) this.status = await res.json();
+          } catch (_) {}
+        },
+
+        async startDockerStack() {
+          this.dockerBusy = true;
+          try {
+            const res = await fetch('/api/docker/up', { method: 'POST' });
+            const data = await res.json();
+            if (data.ok) {
+              this.showToast('Container DarkMoon berhasil dijalankan.');
+            } else {
+              this.showToast('Gagal menjalankan Docker: ' + (data.output || 'unknown error'), 'error');
+            }
+            await this.refreshStatus();
+          } catch (e) {
+            this.showToast('Error: ' + e.message, 'error');
+          } finally {
+            this.dockerBusy = false;
+          }
+        },
+
+        async loadScans() {
+          const res = await fetch('/api/scans');
+          if (res.ok) {
+            const data = await res.json();
+            this.scans = data.scans || [];
+          }
+        },
+
+        async launchScan() {
+          if (!this.launchForm.target.trim()) return;
+          this.launching = true;
+          try {
+            const res = await fetch('/api/scans/launch', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(this.launchForm)
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Launch failed');
+            this.showToast('Assessment dimulai untuk ' + data.scan.target);
+            await this.loadScans();
+            this.selectJob(data.scan);
+            this.refreshStatus();
+          } catch (e) {
+            this.showToast(e.message, 'error');
+          } finally {
+            this.launching = false;
+          }
+        },
+
+        async stopScan(jobId) {
+          await fetch(`/api/scans/${encodeURIComponent(jobId)}/stop`, { method: 'POST' });
+          this.showToast('Permintaan berhenti dikirim.');
+          await this.loadScans();
+          await this.refreshStatus();
+        },
+
+        selectJob(job) {
+          this.activeJob = job;
+          this.terminalLines = [];
+          if (this.ws) { try { this.ws.close(); } catch (_) {} }
+          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+          this.ws = new WebSocket(`${proto}//${location.host}/ws/scans/${encodeURIComponent(job.id)}`);
+          this.ws.onmessage = (ev) => {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'log') {
+              this.terminalLines.push(msg.data);
+              this.scrollTerminal();
+            } else if (msg.type === 'status') {
+              this.activeJob = msg.data;
+              this.loadScans();
+              this.refreshStatus();
+            } else if (msg.type === 'error') {
+              this.terminalLines.push('❌ ' + msg.data);
+            }
+          };
+        },
+
+        connectMcpLog() {
+          const sid = (this.mcpSessionInput || this.activeJob?.session_id || '').trim();
+          if (!sid) {
+            this.showToast('Masukkan session_id terlebih dahulu.', 'error');
+            return;
+          }
+          this.terminalLines = [`[webui] Connecting to MCP log stream for ${sid}...`];
+          if (this.ws) { try { this.ws.close(); } catch (_) {} }
+          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+          this.ws = new WebSocket(`${proto}//${location.host}/ws/mcp-log/${encodeURIComponent(sid)}`);
+          this.ws.onmessage = (ev) => {
+            const msg = JSON.parse(ev.data);
+            this.terminalLines.push(msg.data);
+            this.scrollTerminal();
+          };
+        },
+
+        scrollTerminal() {
+          this.$nextTick(() => {
+            const el = this.$refs.terminalBox;
+            if (el) el.scrollTop = el.scrollHeight;
+          });
+        },
+
+        async loadCampaigns() {
+          const res = await fetch('/api/campaigns');
+          if (res.ok) this.campaigns = (await res.json()).campaigns || [];
+        },
+
+        async loadFindings() {
+          await this.loadCampaigns();
+          const params = new URLSearchParams();
+          if (this.findingFilter.campaign_id) params.set('campaign_id', this.findingFilter.campaign_id);
+          if (this.findingFilter.severity !== 'all') params.set('severity', this.findingFilter.severity);
+          if (this.findingFilter.q.trim()) params.set('q', this.findingFilter.q.trim());
+          const res = await fetch('/api/findings?' + params.toString());
+          if (res.ok) this.findings = (await res.json()).findings || [];
+        },
+
+        async loadReports() {
+          const res = await fetch('/api/reports');
+          if (res.ok) this.reports = (await res.json()).reports || [];
+        },
+
+        async openReport(name) {
+          this.selectedReportName = name;
+          const res = await fetch('/api/reports/' + encodeURIComponent(name));
+          if (res.ok) {
+            const md = await res.text();
+            this.selectedReportHtml = window.marked ? marked.parse(md) : `<pre>${md}</pre>`;
+          }
+        },
+
+        async loadLlmSettings() {
+          const res = await fetch('/api/settings/llm');
+          if (!res.ok) return;
+          const data = await res.json();
+          const raw = data.raw || {};
+          this.llmForm.mode = ['cloud', 'local', 'anthropic', 'azure'].includes(data.mode) ? data.mode : 'cloud';
+          this.llmForm.openrouter_provider = raw.OPENROUTER_PROVIDER || 'anthropic';
+          this.llmForm.opencode_model = raw.OPENCODE_MODEL || 'claude-opus-4-6';
+          this.llmForm.openrouter_api_key = '';
+          this.llmForm.local_provider_id = raw.OPENCODE_LOCAL_PROVIDER_ID || 'ollama';
+          this.llmForm.local_provider_name = raw.OPENCODE_LOCAL_PROVIDER_NAME || 'Ollama (local)';
+          this.llmForm.local_base_url = raw.OPENCODE_LOCAL_BASE_URL || '';
+          this.llmForm.local_model = raw.OPENCODE_LOCAL_MODEL || '';
+          this.llmForm.local_api_key = '';
+          this.llmForm.anthropic_base_url = raw.ANTHROPIC_BASE_URL || '';
+          this.llmForm.anthropic_model = raw.ANTHROPIC_MODEL || '';
+          this.llmForm.anthropic_api_key = '';
+          this.llmForm.azure_resource_name = raw.AZURE_RESOURCE_NAME || '';
+          this.llmForm.azure_model = raw.AZURE_MODEL || '';
+          this.llmForm.azure_api_key = '';
+        },
+
+        applyPreset(type) {
+          if (type === 'anthropic') {
+            this.llmForm.mode = 'cloud';
+            this.llmForm.openrouter_provider = 'anthropic';
+            this.llmForm.opencode_model = 'claude-opus-4-6';
+          } else if (type === 'openrouter') {
+            this.llmForm.mode = 'cloud';
+            this.llmForm.openrouter_provider = 'openrouter';
+            this.llmForm.opencode_model = 'anthropic/claude-sonnet-4-6';
+          } else if (type === 'openai') {
+            this.llmForm.mode = 'cloud';
+            this.llmForm.openrouter_provider = 'openai';
+            this.llmForm.opencode_model = 'gpt-4.1';
+          } else if (type === 'local') {
+            this.llmForm.mode = 'local';
+            this.llmForm.local_provider_id = 'ollama';
+            this.llmForm.local_provider_name = 'Ollama (local)';
+            this.llmForm.local_base_url = 'http://192.168.1.10:11434/v1';
+            this.llmForm.local_model = 'qwen2.5-coder:32b';
+          }
+        },
+
+        async saveLlmSettings() {
+          this.savingLlm = true;
+          try {
+            const res = await fetch('/api/settings/llm', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(this.llmForm)
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Gagal menyimpan');
+            if (data.docker_apply && !data.docker_apply.ok) {
+              this.showToast('.opencode.env tersimpan, tetapi recreate Docker gagal: ' + data.docker_apply.output, 'error');
+            } else {
+              this.showToast('Konfigurasi LLM berhasil disimpan & diterapkan.');
+            }
+            await this.refreshStatus();
+          } catch (e) {
+            this.showToast(e.message, 'error');
+          } finally {
+            this.savingLlm = false;
+          }
+        },
+
+        severityClass(sev) {
+          const map = {
+            critical: 'bg-rose-500/20 text-rose-300 border border-rose-500/40',
+            high: 'bg-orange-500/20 text-orange-300 border border-orange-500/40',
+            medium: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
+            low: 'bg-sky-500/20 text-sky-300 border border-sky-500/40',
+            info: 'bg-slate-500/20 text-slate-300 border border-slate-500/40'
+          };
+          return map[(sev || 'info').toLowerCase()] || map.info;
+        },
+
+        formatEvidence(f) {
+          if (!f) return '';
+          if (f.evidence) return typeof f.evidence === 'string' ? f.evidence : JSON.stringify(f.evidence, null, 2);
+          return JSON.stringify(f, null, 2);
+        }
+      }
+    }
+  </script>
+</body>
+</html>
