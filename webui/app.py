@@ -31,7 +31,7 @@ import urllib.request
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Set
 
@@ -53,6 +53,7 @@ WEBUI_LOGS_DIR = ROOT_DIR / "sessions" / "webui-logs"
 CONF_AGENTS_DIR = ROOT_DIR / "conf" / "agents"
 ENV_FILE = ROOT_DIR / ".opencode.env"
 INTEGRATIONS_FILE = DATA_DIR / "webui-integrations.json"
+SCHEDULES_FILE = DATA_DIR / "webui-schedules.json"
 DARKMOON_SH = ROOT_DIR / "darkmoon.sh"
 
 # Allow importing DarkMoon's read-only local analytics modules from mcp/api
@@ -385,11 +386,13 @@ def build_campaign_map(campaign_id: Optional[str] = None) -> Dict[str, Any]:
     cid = str(selected.get("id") or "")
     vulns = load_campaign_vulns(cid)
     infra_nodes: List[Dict[str, Any]] = []
+    infra_edges: List[Dict[str, Any]] = []
     try:
         ig_mod = _import_mcp_api("infrastructure_graph")
         built = ig_mod.build_infrastructure(cid, selected)
         if isinstance(built, dict):
             infra_nodes = [n for n in (built.get("nodes") or []) if isinstance(n, dict)]
+            infra_edges = [e for e in (built.get("edges") or []) if isinstance(e, dict)]
             if built.get("vulnerabilities"):
                 vulns = [
                     {
@@ -469,13 +472,16 @@ def build_campaign_map(campaign_id: Optional[str] = None) -> Dict[str, Any]:
 
     zone_counts = {z: sum(a["finding_count"] for a in assets_list if a["zone"] == z) for z in ZONE_ORDER}
 
-    # Try computing attack paths count via mcp/api
+    # Try computing attack paths via mcp/api
     paths_count = 0
+    attack_paths_summary: List[Dict[str, Any]] = []
     try:
         ap_mod = _import_mcp_api("attack_paths_local")
-        pdoc = ap_mod.attack_paths_doc(cid, include_steps=False)
+        pdoc = ap_mod.attack_paths_doc(cid, include_steps=True)
         if isinstance(pdoc, dict):
-            paths_count = len(pdoc.get("paths") or [])
+            raw_paths = pdoc.get("paths") or []
+            paths_count = len(raw_paths)
+            attack_paths_summary = raw_paths[:30]
     except Exception:  # noqa: BLE001
         pass
 
@@ -505,6 +511,8 @@ def build_campaign_map(campaign_id: Optional[str] = None) -> Dict[str, Any]:
         },
         "zones": [{"id": z, "label": ZONE_LABELS[z], "count": zone_counts[z]} for z in ZONE_ORDER],
         "assets": assets_list,
+        "edges": infra_edges[:200],
+        "attack_paths": attack_paths_summary,
         "other_campaigns": other,
         "max_minute": max_minute,
     }
@@ -789,6 +797,15 @@ class IntegrationsSettingsRequest(BaseModel):
     webhook_secret: str = Field(default="", max_length=256)
     notify_on_complete: bool = True
     notify_on_fail: bool = True
+
+
+class ScheduleCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    target: str = Field(..., min_length=1, max_length=500)
+    agent: str = Field(default="pentest", max_length=64)
+    extra_prompt: str = Field(default="", max_length=1000)
+    interval_hours: int = Field(default=24, ge=1, le=720)
+    enabled: bool = True
 
 
 class LlmSettingsRequest(BaseModel):
@@ -1811,3 +1828,263 @@ async def prometheus_metrics():
         f'darkmoon_container_up{{container="darkmoon"}} {1 if docker["containers"]["darkmoon"]["running"] else 0}',
     ])
     return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Routes: Global Dashboard, Multi-Campaign Trends & Built-in Scheduler
+# ---------------------------------------------------------------------------
+
+@app.get("/api/dashboard")
+async def api_dashboard():
+    """Global cross-project Dashboard: statistics, severity %, security posture, and last campaigns."""
+    projects = _read_json_safe(DATA_DIR / "projects.json", default=[])
+    if not isinstance(projects, list):
+        projects = []
+    targets = _read_json_safe(DATA_DIR / "targets.json", default=[])
+    if not isinstance(targets, list):
+        targets = []
+    campaigns = load_all_campaigns()
+
+    sev_totals = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+    for c in campaigns:
+        for k, v in (c.get("severity_counts") or {}).items():
+            if k in sev_totals:
+                sev_totals[k] += int(v)
+    total_vulns = sum(sev_totals.values())
+    sev_pct = {
+        k: round((v / total_vulns) * 100, 2) if total_vulns > 0 else 0.0
+        for k, v in sev_totals.items()
+    }
+
+    # Security Posture per project (or grouped by target if projects.json is empty)
+    posture: List[Dict[str, Any]] = []
+    if projects:
+        for p in projects:
+            pid = str(p.get("id") or "")
+            p_camps = [c for c in campaigns if c.get("project_id") == pid]
+            latest = p_camps[0] if p_camps else None
+            grade, score_val, first_action, first_status = "—", None, "—", ""
+            try:
+                exec_mod = _import_mcp_api("executive_local")
+                pdoc = exec_mod.project_doc(pid)
+                if isinstance(pdoc, dict):
+                    sc = pdoc.get("score") or {}
+                    grade = sc.get("grade") or "—"
+                    score_val = sc.get("score")
+                    fa = pdoc.get("first_actions") or []
+                    if fa and isinstance(fa[0], dict):
+                        first_action = str(fa[0].get("title") or fa[0].get("action") or "—")
+                        first_status = str(fa[0].get("status") or "Proposed")
+            except Exception:  # noqa: BLE001
+                pass
+            posture.append({
+                "id": pid,
+                "name": str(p.get("name") or pid),
+                "campaign_count": len(p_camps),
+                "latest_campaign_id": latest.get("id") if latest else None,
+                "latest_date": str((latest or {}).get("created_at") or (latest or {}).get("started_at") or "")[:10] or "—",
+                "grade": grade,
+                "score": score_val,
+                "first_action": first_action,
+                "first_status": first_status,
+            })
+    else:
+        for c in campaigns[:8]:
+            sc_cnt = c.get("severity_counts") or {}
+            risk = "Critical" if sc_cnt.get("critical") else ("High" if sc_cnt.get("high") else ("Medium" if sc_cnt.get("medium") else "Low"))
+            posture.append({
+                "id": str(c.get("id") or ""),
+                "name": str(c.get("name") or c.get("target") or c.get("id") or "Campaign"),
+                "campaign_count": 1,
+                "latest_campaign_id": c.get("id"),
+                "latest_date": str(c.get("created_at") or c.get("started_at") or "")[:10] or "—",
+                "grade": "E" if risk == "Critical" else ("D" if risk == "High" else ("C" if risk == "Medium" else "B")),
+                "score": None,
+                "first_action": f"Review {c.get('finding_count', 0)} findings",
+                "first_status": "Proposed",
+            })
+
+    # Last campaigns with delta vs previous scan of same target
+    last_campaigns: List[Dict[str, Any]] = []
+    by_target_seen: Dict[str, int] = {}
+    for c in reversed(campaigns):
+        tkey = str(c.get("target") or c.get("target_id") or c.get("name") or "")
+        cnt = int(c.get("finding_count") or 0)
+        prev = by_target_seen.get(tkey)
+        delta_txt = "First scan" if prev is None else (f"+{cnt - prev}" if cnt >= prev else f"{cnt - prev}")
+        by_target_seen[tkey] = cnt
+        sc = c.get("severity_counts") or {}
+        risk = "Critical" if sc.get("critical") else ("High" if sc.get("high") else ("Medium" if sc.get("medium") else ("Low" if sc.get("low") else "Info")))
+        last_campaigns.append({
+            "id": str(c.get("id") or ""),
+            "name": str(c.get("name") or c.get("target") or c.get("id") or ""),
+            "target": tkey or "—",
+            "critical": sc.get("critical", 0),
+            "high": sc.get("high", 0),
+            "medium": sc.get("medium", 0),
+            "low": sc.get("low", 0),
+            "info": sc.get("info", 0),
+            "total": cnt,
+            "risk": risk,
+            "date": str(c.get("created_at") or c.get("started_at") or "")[:10] or "—",
+            "delta": delta_txt,
+            "status": str(c.get("status") or "completed"),
+        })
+    last_campaigns.reverse()
+
+    return {
+        "counts": {
+            "projects": len(projects) or len({c["target"] for c in last_campaigns if c["target"] != "—"}),
+            "targets": len(targets) or len({c["target"] for c in last_campaigns if c["target"] != "—"}),
+            "campaigns": len(campaigns),
+            "vulnerabilities": total_vulns,
+        },
+        "severity": sev_totals,
+        "severity_pct": sev_pct,
+        "posture": posture,
+        "last_campaigns": last_campaigns[:30],
+    }
+
+
+@app.get("/api/trends")
+async def api_trends():
+    """Multi-campaign findings trend series for sparkline charts."""
+    campaigns = list(reversed(load_all_campaigns()))[-12:]
+    points = []
+    for c in campaigns:
+        sc = c.get("severity_counts") or {}
+        points.append({
+            "id": str(c.get("id") or ""),
+            "label": str(c.get("created_at") or c.get("started_at") or "")[:10] or str(c.get("id") or "")[:8],
+            "total": int(c.get("finding_count") or 0),
+            "critical": int(sc.get("critical") or 0),
+            "high": int(sc.get("high") or 0),
+            "medium": int(sc.get("medium") or 0),
+            "low": int(sc.get("low") or 0),
+        })
+    delta = {"total": 0, "critical": 0, "high": 0, "medium": 0, "low": 0}
+    if len(points) >= 2:
+        for k in delta:
+            delta[k] = points[-1][k] - points[-2][k]
+    return {"points": points, "delta": delta}
+
+
+# ---------------------------------------------------------------------------
+# Built-in Recurring Scheduler
+# ---------------------------------------------------------------------------
+
+def _load_schedules() -> List[Dict[str, Any]]:
+    data = _read_json_safe(SCHEDULES_FILE, default=[])
+    return data if isinstance(data, list) else []
+
+
+def _save_schedules(items: List[Dict[str, Any]]) -> None:
+    SCHEDULES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SCHEDULES_FILE.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+async def _launch_scheduled_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    req = LaunchScanRequest(
+        target=str(item.get("target") or ""),
+        extra_prompt=str(item.get("extra_prompt") or ""),
+        agent=str(item.get("agent") or "pentest"),
+    )
+    return await api_launch_scan(req)
+
+
+async def _scheduler_loop() -> None:
+    while True:
+        try:
+            await asyncio.sleep(30)
+            items = _load_schedules()
+            now = datetime.now(timezone.utc)
+            changed = False
+            for it in items:
+                if not it.get("enabled"):
+                    continue
+                nxt = _parse_iso_ts(it.get("next_run"))
+                if nxt and now >= nxt:
+                    it["last_run"] = now.isoformat()
+                    hours = max(1, int(it.get("interval_hours") or 24))
+                    it["next_run"] = (now + timedelta(hours=hours)).isoformat()
+                    changed = True
+                    try:
+                        await _launch_scheduled_item(it)
+                    except Exception:  # noqa: BLE001
+                        pass
+            if changed:
+                _save_schedules(items)
+        except asyncio.CancelledError:
+            break
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@app.on_event("startup")
+async def _start_scheduler_bg():
+    asyncio.create_task(_scheduler_loop())
+
+
+@app.get("/api/schedules")
+async def api_list_schedules():
+    return {"schedules": _load_schedules()}
+
+
+@app.post("/api/schedules")
+async def api_create_schedule(req: ScheduleCreateRequest):
+    if not _is_safe_id(req.agent.strip() or "pentest"):
+        raise HTTPException(status_code=400, detail="Invalid agent")
+    now = datetime.now(timezone.utc)
+    item = {
+        "id": f"sch_{uuid.uuid4().hex[:8]}",
+        "name": req.name.strip(),
+        "target": req.target.strip(),
+        "agent": req.agent.strip() or "pentest",
+        "extra_prompt": req.extra_prompt.strip(),
+        "interval_hours": req.interval_hours,
+        "enabled": req.enabled,
+        "created_at": now.isoformat(),
+        "last_run": None,
+        "next_run": (now + timedelta(hours=req.interval_hours)).isoformat(),
+    }
+    items = _load_schedules()
+    items.insert(0, item)
+    _save_schedules(items)
+    return {"schedule": item}
+
+
+@app.post("/api/schedules/{schedule_id}/toggle")
+async def api_toggle_schedule(schedule_id: str):
+    items = _load_schedules()
+    for it in items:
+        if it.get("id") == schedule_id:
+            it["enabled"] = not bool(it.get("enabled"))
+            if it["enabled"]:
+                it["next_run"] = (datetime.now(timezone.utc) + timedelta(hours=max(1, int(it.get("interval_hours") or 24)))).isoformat()
+            _save_schedules(items)
+            return {"schedule": it}
+    raise HTTPException(status_code=404, detail="Schedule not found")
+
+
+@app.post("/api/schedules/{schedule_id}/run")
+async def api_run_schedule_now(schedule_id: str):
+    items = _load_schedules()
+    for it in items:
+        if it.get("id") == schedule_id:
+            now = datetime.now(timezone.utc)
+            it["last_run"] = now.isoformat()
+            it["next_run"] = (now + timedelta(hours=max(1, int(it.get("interval_hours") or 24)))).isoformat()
+            _save_schedules(items)
+            res = await _launch_scheduled_item(it)
+            return {"schedule": it, "scan": res.get("scan")}
+    raise HTTPException(status_code=404, detail="Schedule not found")
+
+
+@app.delete("/api/schedules/{schedule_id}")
+async def api_delete_schedule(schedule_id: str):
+    items = _load_schedules()
+    new_items = [it for it in items if it.get("id") != schedule_id]
+    if len(new_items) == len(items):
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    _save_schedules(new_items)
+    return {"deleted": True}

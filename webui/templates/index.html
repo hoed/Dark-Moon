@@ -66,13 +66,22 @@
           </svg>
         </button>
 
-        <!-- Campaign Map -->
-        <button @click="view = 'workspace'" title="Campaign Map & Overview"
-                :class="view === 'workspace' ? 'bg-white/12 text-white' : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/5'"
+        <!-- Global Dashboard (Gambar 1) -->
+        <button @click="view = 'dashboard'; loadDashboard()" title="Global Dashboard"
+                :class="view === 'dashboard' ? 'bg-white/12 text-white' : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/5'"
                 class="w-10 h-10 rounded-xl flex items-center justify-center transition">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
             <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
             <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+        </button>
+
+        <!-- Campaign Map Workspace -->
+        <button @click="view = 'workspace'" title="Campaign Map, Sunburst, Architecture & Orbital"
+                :class="view === 'workspace' ? 'bg-white/12 text-white' : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/5'"
+                class="w-10 h-10 rounded-xl flex items-center justify-center transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/>
           </svg>
         </button>
 
@@ -81,6 +90,15 @@
                 class="w-10 h-10 rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
             <path stroke-linecap="round" d="M12 5v14M5 12h14"/>
+          </svg>
+        </button>
+
+        <!-- Scheduler (Calendar Icon) -->
+        <button @click="view = 'scheduler'; loadSchedules()" title="Campaign Scheduler"
+                :class="view === 'scheduler' ? 'bg-white/12 text-white' : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/5'"
+                class="w-10 h-10 rounded-xl flex items-center justify-center transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+            <rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/>
           </svg>
         </button>
 
@@ -170,6 +188,263 @@
         </button>
       </div>
     </aside>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 0: GLOBAL DASHBOARD (STATISTICS, POSTURE, LAST CAMPAIGNS)      -->
+    <!-- =================================================================== -->
+    <div x-show="view === 'dashboard'" x-cloak class="flex-1 overflow-y-auto dm-scroll p-6 lg:p-8 space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <h2 class="text-2xl font-bold tracking-tight text-white">DASHBOARD</h2>
+        <div class="flex items-center gap-2">
+          <button @click="loadDashboard()" class="px-3.5 py-2 rounded-full dm-panel border hover:border-zinc-500 text-xs text-zinc-200">Refresh</button>
+          <button @click="showNewCampaign = true" class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-black text-xs font-semibold">+ New campaign</button>
+        </div>
+      </div>
+
+      <!-- STATISTICS -->
+      <div class="space-y-2.5">
+        <h3 class="text-xs font-semibold uppercase tracking-widest text-zinc-400">STATISTICS</h3>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div class="dm-panel border rounded-2xl p-4">
+            <p class="text-xs text-zinc-400">Projects</p>
+            <p class="mt-2 text-3xl font-bold text-white" x-text="dashboardData.counts?.projects ?? 0"></p>
+          </div>
+          <div class="dm-panel border rounded-2xl p-4">
+            <p class="text-xs text-zinc-400">Targets</p>
+            <p class="mt-2 text-3xl font-bold text-white" x-text="dashboardData.counts?.targets ?? 0"></p>
+          </div>
+          <div class="dm-panel border rounded-2xl p-4">
+            <p class="text-xs text-zinc-400">Campaigns</p>
+            <p class="mt-2 text-3xl font-bold text-white" x-text="dashboardData.counts?.campaigns ?? 0"></p>
+          </div>
+          <div class="dm-panel border rounded-2xl p-4">
+            <p class="text-xs text-zinc-400">Vulnerabilities</p>
+            <p class="mt-2 text-3xl font-bold text-white" x-text="dashboardData.counts?.vulnerabilities ?? 0"></p>
+          </div>
+        </div>
+      </div>
+
+      <!-- VULNERABILITIES BY SEVERITY -->
+      <div class="space-y-2.5">
+        <h3 class="text-xs font-semibold uppercase tracking-widest text-zinc-400">VULNERABILITIES BY SEVERITY</h3>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div class="dm-panel border rounded-2xl p-4">
+            <p class="text-xs text-zinc-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#e04856]"></span>Critical</p>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-3xl font-bold text-[#e04856]" x-text="dashboardData.severity?.critical ?? 0"></span>
+              <span class="text-xs text-zinc-400" x-text="(dashboardData.severity_pct?.critical ?? 0) + ' %'"></span>
+            </div>
+          </div>
+          <div class="dm-panel border rounded-2xl p-4">
+            <p class="text-xs text-zinc-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#f59038]"></span>High</p>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-3xl font-bold text-[#f59038]" x-text="dashboardData.severity?.high ?? 0"></span>
+              <span class="text-xs text-zinc-400" x-text="(dashboardData.severity_pct?.high ?? 0) + ' %'"></span>
+            </div>
+          </div>
+          <div class="dm-panel border rounded-2xl p-4">
+            <p class="text-xs text-zinc-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#f2d03b]"></span>Medium</p>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-3xl font-bold text-[#f2d03b]" x-text="dashboardData.severity?.medium ?? 0"></span>
+              <span class="text-xs text-zinc-400" x-text="(dashboardData.severity_pct?.medium ?? 0) + ' %'"></span>
+            </div>
+          </div>
+          <div class="dm-panel border rounded-2xl p-4">
+            <p class="text-xs text-zinc-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#46c6d9]"></span>Low</p>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-3xl font-bold text-[#46c6d9]" x-text="dashboardData.severity?.low ?? 0"></span>
+              <span class="text-xs text-zinc-400" x-text="(dashboardData.severity_pct?.low ?? 0) + ' %'"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECURITY POSTURE -->
+      <div class="dm-panel border rounded-2xl p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-xs font-semibold uppercase tracking-widest text-zinc-300">SECURITY POSTURE</h3>
+          <span class="text-xs text-zinc-400" x-text="(dashboardData.posture || []).length + ' project(s)'"></span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-[11px] text-zinc-500 border-b border-[#23262f]">
+              <tr>
+                <th class="py-2.5 pr-4">Project</th>
+                <th class="py-2.5 px-3">Cyber Score</th>
+                <th class="py-2.5 px-3">Latest Assessment</th>
+                <th class="py-2.5 pl-3">First Action</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#1b1e26]">
+              <template x-if="!(dashboardData.posture || []).length">
+                <tr><td colspan="4" class="py-8 text-center text-zinc-500">Belum ada data security posture. Jalankan campaign pertama Anda.</td></tr>
+              </template>
+              <template x-for="p in (dashboardData.posture || [])" :key="p.id">
+                <tr @click="p.latest_campaign_id && switchCampaign(p.latest_campaign_id)" class="hover:bg-white/5 cursor-pointer transition">
+                  <td class="py-3 pr-4">
+                    <p class="font-semibold text-white" x-text="p.name"></p>
+                    <p class="text-[11px] text-zinc-500" x-text="p.campaign_count + ' campaign(s)'"></p>
+                  </td>
+                  <td class="py-3 px-3">
+                    <div class="inline-flex items-center gap-2">
+                      <span class="w-7 h-7 rounded-lg bg-[#e04856]/15 border border-[#e04856]/30 text-[#e04856] font-bold flex items-center justify-center" x-text="p.grade"></span>
+                      <span class="text-zinc-300 font-mono" x-text="p.score !== null ? (p.score + '/100') : 'Local'"></span>
+                    </div>
+                  </td>
+                  <td class="py-3 px-3 text-zinc-400" x-text="p.latest_date"></td>
+                  <td class="py-3 pl-3">
+                    <p class="text-zinc-200 truncate max-w-xs" x-text="p.first_action"></p>
+                    <span x-show="p.first_status" class="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-zinc-300" x-text="p.first_status"></span>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- LAST CAMPAIGNS (TABLE | MATRIX OVER TIME) -->
+      <div class="dm-panel border rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h3 class="text-xs font-semibold uppercase tracking-widest text-zinc-300">LAST CAMPAIGNS</h3>
+          <div class="inline-flex items-center bg-[#090a0d] border border-[#23262f] rounded-full p-0.5 text-xs">
+            <button @click="dashboardCampMode = 'table'" :class="dashboardCampMode === 'table' ? 'bg-[#262934] text-white' : 'text-zinc-400'" class="px-3 py-1 rounded-full transition">Table</button>
+            <button @click="dashboardCampMode = 'matrix'" :class="dashboardCampMode === 'matrix' ? 'bg-[#262934] text-white' : 'text-zinc-400'" class="px-3 py-1 rounded-full transition">Matrix over time</button>
+          </div>
+        </div>
+
+        <div x-show="dashboardCampMode === 'table'" class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-[11px] text-zinc-500 border-b border-[#23262f]">
+              <tr>
+                <th class="py-2 pr-3">Target</th>
+                <th class="py-2 px-2 text-[#e04856]">C</th>
+                <th class="py-2 px-2 text-[#f59038]">H</th>
+                <th class="py-2 px-2 text-[#f2d03b]">M</th>
+                <th class="py-2 px-2 text-[#46c6d9]">L</th>
+                <th class="py-2 px-2 text-[#4f8df7]">I</th>
+                <th class="py-2 px-2">Total</th>
+                <th class="py-2 px-2">Risk</th>
+                <th class="py-2 px-2">Date</th>
+                <th class="py-2 pl-2">vs Previous</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#1b1e26]">
+              <template x-if="!(dashboardData.last_campaigns || []).length">
+                <tr><td colspan="10" class="py-8 text-center text-zinc-500">Belum ada campaign tersimpan.</td></tr>
+              </template>
+              <template x-for="c in (dashboardData.last_campaigns || [])" :key="c.id">
+                <tr @click="switchCampaign(c.id)" class="hover:bg-white/5 cursor-pointer transition">
+                  <td class="py-2.5 pr-3 font-mono text-zinc-100" x-text="c.target"></td>
+                  <td class="py-2.5 px-2 font-semibold text-[#e04856]" x-text="c.critical || '·'"></td>
+                  <td class="py-2.5 px-2 font-semibold text-[#f59038]" x-text="c.high || '·'"></td>
+                  <td class="py-2.5 px-2 font-semibold text-[#f2d03b]" x-text="c.medium || '·'"></td>
+                  <td class="py-2.5 px-2 font-semibold text-[#46c6d9]" x-text="c.low || '·'"></td>
+                  <td class="py-2.5 px-2 font-semibold text-[#4f8df7]" x-text="c.info || '·'"></td>
+                  <td class="py-2.5 px-2 font-bold text-white" x-text="c.total"></td>
+                  <td class="py-2.5 px-2" :style="`color:${sevColor(c.risk)}`" x-text="'● ' + c.risk"></td>
+                  <td class="py-2.5 px-2 text-zinc-400" x-text="c.date"></td>
+                  <td class="py-2.5 pl-2 font-mono text-zinc-400" x-text="c.delta"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Matrix Over Time View -->
+        <div x-show="dashboardCampMode === 'matrix'" x-cloak class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <template x-for="c in (dashboardData.last_campaigns || [])" :key="'mx_' + c.id">
+            <button @click="switchCampaign(c.id)" class="dm-card border hover:border-zinc-500 rounded-xl p-3.5 text-left space-y-2 transition">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-mono text-white truncate" x-text="c.target"></span>
+                <span class="text-[10px] text-zinc-500" x-text="c.date"></span>
+              </div>
+              <div class="flex h-2.5 rounded-full overflow-hidden bg-zinc-900">
+                <div class="bg-[#e04856]" :style="`width:${c.total ? (c.critical/c.total*100) : 0}%`"></div>
+                <div class="bg-[#f59038]" :style="`width:${c.total ? (c.high/c.total*100) : 0}%`"></div>
+                <div class="bg-[#f2d03b]" :style="`width:${c.total ? (c.medium/c.total*100) : 0}%`"></div>
+                <div class="bg-[#46c6d9]" :style="`width:${c.total ? (c.low/c.total*100) : 0}%`"></div>
+              </div>
+              <div class="flex items-center justify-between text-[11px] text-zinc-400">
+                <span x-text="c.total + ' findings'"></span>
+                <span class="font-mono" x-text="c.delta"></span>
+              </div>
+            </button>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 6: BUILT-IN CAMPAIGN SCHEDULER                                 -->
+    <!-- =================================================================== -->
+    <div x-show="view === 'scheduler'" x-cloak class="flex-1 overflow-y-auto dm-scroll p-6 lg:p-8 space-y-6">
+      <div class="max-w-4xl space-y-6">
+        <div>
+          <h2 class="text-lg font-bold text-white">Campaign Scheduler</h2>
+          <p class="text-xs text-zinc-400 mt-1">Jadwalkan assessment berulang otomatis selama Web Console aktif.</p>
+        </div>
+
+        <div class="dm-panel border rounded-2xl p-5 space-y-4">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Buat Jadwal Baru</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <input type="text" x-model="schedForm.name" placeholder="Nama jadwal (mis. Weekly API Audit)"
+                   class="px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-xs text-white"/>
+            <input type="text" x-model="schedForm.target" placeholder="Target (domain / URL / IP)"
+                   class="px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-xs text-white font-mono"/>
+            <select x-model="schedForm.agent" class="px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-xs text-white">
+              <template x-for="ag in agents" :key="'sc_' + ag.id">
+                <option :value="ag.id" x-text="ag.id"></option>
+              </template>
+            </select>
+            <select x-model.number="schedForm.interval_hours" class="px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-xs text-white">
+              <option value="1">Setiap 1 jam</option>
+              <option value="6">Setiap 6 jam</option>
+              <option value="12">Setiap 12 jam</option>
+              <option value="24">Harian (24 jam)</option>
+              <option value="168">Mingguan (168 jam)</option>
+            </select>
+          </div>
+          <div class="flex justify-end">
+            <button @click="createSchedule()" :disabled="!schedForm.name.trim() || !schedForm.target.trim()"
+                    class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-semibold">
+              + Tambah Jadwal
+            </button>
+          </div>
+        </div>
+
+        <div class="dm-panel border rounded-2xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Daftar Jadwal Aktif</h3>
+            <button @click="loadSchedules()" class="text-xs text-zinc-400 hover:text-white">Refresh</button>
+          </div>
+          <template x-if="schedules.length === 0">
+            <p class="text-xs text-zinc-500 text-center py-8">Belum ada jadwal tersimpan.</p>
+          </template>
+          <div class="space-y-2.5">
+            <template x-for="sc in schedules" :key="sc.id">
+              <div class="dm-card border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold text-white" x-text="sc.name"></span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono"
+                          :class="sc.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-zinc-700 text-zinc-400'"
+                          x-text="sc.enabled ? 'ACTIVE' : 'PAUSED'"></span>
+                  </div>
+                  <p class="text-xs font-mono text-zinc-400 mt-1" x-text="sc.target + ' · agent: ' + sc.agent + ' · every ' + sc.interval_hours + 'h'"></p>
+                  <p class="text-[11px] text-zinc-500 mt-0.5" x-text="'Next: ' + (sc.next_run || '-').slice(0,19).replace('T',' ') + ' UTC'"></p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button @click="runScheduleNow(sc.id)" class="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs text-white">▶ Run Now</button>
+                  <button @click="toggleSchedule(sc.id)" class="px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/15 text-xs text-zinc-300" x-text="sc.enabled ? 'Pause' : 'Resume'"></button>
+                  <button @click="deleteSchedule(sc.id)" class="px-3 py-1.5 rounded-full bg-[#e04856]/15 hover:bg-[#e04856]/25 text-xs text-[#e04856]">Delete</button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- =================================================================== -->
     <!-- VIEW 1: WORKSPACE (CAMPAIGN MAP + OVERVIEW)                         -->
@@ -325,14 +600,23 @@
       <div class="flex-1 flex flex-col min-w-0 relative overflow-hidden">
         <!-- Top Floating Header -->
         <header class="px-6 py-4 flex items-center justify-between gap-4 z-10">
-          <!-- Segmented Map | Overview Toggle -->
+          <!-- Segmented Workspace Mode Switcher -->
           <div class="inline-flex items-center bg-[#121318] border border-[#23262f] rounded-full p-1">
             <button @click="workspaceTab = 'map'"
                     :class="workspaceTab === 'map' ? 'bg-[#262934] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
-                    class="px-4 py-1.5 rounded-full text-xs font-medium transition">Map</button>
+                    class="px-3.5 py-1.5 rounded-full text-xs font-medium transition">Map</button>
+            <button @click="workspaceTab = 'sunburst'; loadTrends()"
+                    :class="workspaceTab === 'sunburst' ? 'bg-[#262934] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
+                    class="px-3.5 py-1.5 rounded-full text-xs font-medium transition">Sunburst</button>
+            <button @click="workspaceTab = 'architecture'"
+                    :class="workspaceTab === 'architecture' ? 'bg-[#262934] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
+                    class="px-3.5 py-1.5 rounded-full text-xs font-medium transition">Architecture</button>
+            <button @click="workspaceTab = 'orbital'"
+                    :class="workspaceTab === 'orbital' ? 'bg-[#262934] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
+                    class="px-3.5 py-1.5 rounded-full text-xs font-medium transition">Orbital</button>
             <button @click="workspaceTab = 'overview'; loadOverview()"
                     :class="workspaceTab === 'overview' ? 'bg-[#262934] text-white shadow' : 'text-zinc-400 hover:text-zinc-200'"
-                    class="px-4 py-1.5 rounded-full text-xs font-medium transition">Overview</button>
+                    class="px-3.5 py-1.5 rounded-full text-xs font-medium transition">Overview</button>
           </div>
 
           <div class="flex items-center gap-3">
@@ -501,6 +785,138 @@
                 </div>
               </template>
             </div>
+          </div>
+        </div>
+
+        <!-- SUNBURST CANVAS (GAMBAR 2: HIERARCHICAL WHEEL + TREND SPARKLINE) -->
+        <div x-show="workspaceTab === 'sunburst'" x-cloak class="flex-1 flex items-center justify-center relative px-4 pb-6 overflow-hidden">
+          <!-- Floating Findings per Campaign Trend Card -->
+          <div class="absolute top-2 right-6 z-10 dm-panel border rounded-2xl p-4 w-72 shadow-2xl space-y-2.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-white">Findings per campaign</span>
+              <span class="text-[10px] text-zinc-400 font-mono" x-text="(trendData.points || []).length + ' runs'"></span>
+            </div>
+            <svg viewBox="0 0 240 64" class="w-full h-16">
+              <polyline fill="none" stroke="#ffffff" stroke-width="1.8" :points="trendSparklines.total"/>
+              <polyline fill="none" stroke="#e04856" stroke-width="1.4" :points="trendSparklines.critical"/>
+              <polyline fill="none" stroke="#f59038" stroke-width="1.4" :points="trendSparklines.high"/>
+              <polyline fill="none" stroke="#f2d03b" stroke-width="1.4" :points="trendSparklines.medium"/>
+            </svg>
+            <div class="grid grid-cols-2 gap-1 text-[11px]">
+              <span class="text-white font-semibold">All: <span x-text="mapData.campaign?.finding_count ?? 0"></span> <span class="text-zinc-400 font-mono" x-text="fmtDelta(trendData.delta?.total)"></span></span>
+              <span class="text-[#e04856]">Crit: <span x-text="mapData.campaign?.critical_count ?? 0"></span> <span class="text-zinc-400 font-mono" x-text="fmtDelta(trendData.delta?.critical)"></span></span>
+            </div>
+          </div>
+
+          <svg viewBox="0 0 760 760" class="w-full h-full max-w-[700px] max-h-[700px] select-none">
+            <!-- Ring 1: Zones -->
+            <template x-for="seg in sunburstLayout.zones" :key="seg.id">
+              <path :d="seg.path" :fill="seg.color" stroke="#050507" stroke-width="1.2" class="map-arc"/>
+            </template>
+            <!-- Ring 2: Assets -->
+            <template x-for="seg in sunburstLayout.assets" :key="seg.id">
+              <g class="map-arc" @click="selectedAssetId = seg.assetId">
+                <path :d="seg.path" :fill="seg.color" stroke="#050507" stroke-width="1"/>
+              </g>
+            </template>
+            <!-- Ring 3: Findings + Green OK segments -->
+            <template x-for="seg in sunburstLayout.leaves" :key="seg.id">
+              <g class="map-arc" @click="seg.finding ? selectAssetAndFinding(seg.assetId, seg.finding) : (selectedAssetId = seg.assetId)">
+                <path :d="seg.path" :fill="seg.color" stroke="#050507" stroke-width="0.9"/>
+                <text x-show="seg.showLabel" :x="seg.lx" :y="seg.ly" :transform="`rotate(${seg.rot}, ${seg.lx}, ${seg.ly})`"
+                      text-anchor="middle" dominant-baseline="central" fill="#050507" font-size="9" font-weight="700"
+                      x-text="seg.label"></text>
+              </g>
+            </template>
+            <!-- Center Hub -->
+            <circle cx="380" cy="380" r="68" fill="#181216" stroke="#e04856" stroke-width="2"/>
+            <text x="380" y="375" text-anchor="middle" fill="#ffffff" font-size="28" font-weight="700" x-text="mapData.campaign?.finding_count ?? 0"></text>
+            <text x="380" y="396" text-anchor="middle" fill="#a1a6b4" font-size="11">findings</text>
+          </svg>
+
+          <div class="absolute bottom-4 flex items-center gap-4 text-[11px] text-zinc-400 bg-[#08090c]/90 px-4 py-1.5 rounded-full border border-[#1d2028]">
+            <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#e04856]"></span>Critical</span>
+            <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#f59038]"></span>High</span>
+            <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#f2d03b]"></span>Medium</span>
+            <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#4f8df7]"></span>Low / Info</span>
+            <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#4b9e65]"></span>No finding (OK)</span>
+          </div>
+        </div>
+
+        <!-- ARCHITECTURE BOX-AND-WIRE CANVAS (GAMBAR 3) -->
+        <div x-show="workspaceTab === 'architecture'" x-cloak class="flex-1 flex flex-col relative px-4 pb-4 overflow-hidden">
+          <div class="flex-1 overflow-auto dm-scroll flex items-center justify-center bg-[#06070a] rounded-2xl border border-[#1a1d26]">
+            <svg viewBox="0 0 1120 680" class="w-full h-full min-w-[820px]" :style="`transform: scale(${canvasZoom}); transform-origin: center;`">
+              <!-- Zone Boxes -->
+              <template x-for="zb in archLayout.zoneBoxes" :key="zb.id">
+                <g>
+                  <rect :x="zb.x" :y="zb.y" :width="zb.w" :height="zb.h" rx="12" fill="#0d0f15" :stroke="zb.stroke" stroke-width="1.2"/>
+                  <text :x="zb.x + 14" :y="zb.y + 22" fill="#e5e7eb" font-size="12" font-weight="600" x-text="zb.label"></text>
+                </g>
+              </template>
+              <!-- Wires / Edges -->
+              <template x-for="ed in archLayout.edges" :key="ed.id">
+                <g>
+                  <path :d="ed.path" fill="none" stroke="#4b5263" stroke-width="1.1"/>
+                  <rect x-show="ed.label" :x="ed.mx - 22" :y="ed.my - 7" width="44" height="14" rx="4" fill="#0a0c12" stroke="#252936" stroke-width="0.8"/>
+                  <text x-show="ed.label" :x="ed.mx" :y="ed.my + 3" text-anchor="middle" fill="#8b909e" font-size="8.5" x-text="ed.label"></text>
+                </g>
+              </template>
+              <!-- Asset Node Cards -->
+              <template x-for="nd in archLayout.nodes" :key="nd.id">
+                <g class="cursor-pointer" @click="selectedAssetId = nd.id">
+                  <rect :x="nd.x" :y="nd.y" :width="nd.w" :height="nd.h" rx="8"
+                        :fill="selectedAssetId === nd.id ? '#1e2433' : '#141720'"
+                        :stroke="nd.borderColor" :stroke-width="selectedAssetId === nd.id ? 2 : 1.2"/>
+                  <text :x="nd.x + 10" :y="nd.y + 21" fill="#f3f4f6" font-size="10.5" font-weight="500" x-text="nd.shortLabel"></text>
+                  <text x-show="nd.finding_count > 0" :x="nd.x + nd.w - 10" :y="nd.y + 21" text-anchor="end" :fill="nd.borderColor" font-size="10" font-weight="700" x-text="nd.finding_count"></text>
+                </g>
+              </template>
+            </svg>
+          </div>
+          <!-- Floating Zoom Toolbar -->
+          <div class="absolute bottom-7 left-1/2 -translate-x-1/2 inline-flex items-center gap-2 bg-[#111216] border border-[#262934] rounded-full px-3 py-1.5 text-xs shadow-2xl">
+            <button @click="canvasZoom = Math.max(0.6, +(canvasZoom - 0.15).toFixed(2))" class="px-2 text-zinc-300 hover:text-white">−</button>
+            <span class="font-mono text-zinc-300 w-10 text-center" x-text="Math.round(canvasZoom * 100) + '%'"></span>
+            <button @click="canvasZoom = Math.min(1.6, +(canvasZoom + 0.15).toFixed(2))" class="px-2 text-zinc-300 hover:text-white">+</button>
+            <button @click="canvasZoom = 1" class="px-2 text-zinc-400 hover:text-white border-l border-[#262934] pl-2.5">Reset</button>
+          </div>
+        </div>
+
+        <!-- ORBITAL INFRASTRUCTURE MAP CANVAS (GAMBAR 4) -->
+        <div x-show="workspaceTab === 'orbital'" x-cloak class="flex-1 flex items-center justify-center relative px-4 pb-6 overflow-hidden">
+          <svg viewBox="0 0 820 820" class="w-full h-full max-w-[760px] max-h-[760px] select-none" :style="`transform: scale(${canvasZoom});`">
+            <!-- 3 Concentric Zone Rings: DATA -> APPLICATION -> INTERNET/EDGE -->
+            <circle cx="410" cy="410" r="125" fill="none" stroke="#222530" stroke-width="1" stroke-dasharray="4 4"/>
+            <text x="410" y="550" text-anchor="middle" fill="#6b7280" font-size="10" letter-spacing="2">DATA</text>
+            <circle cx="410" cy="410" r="235" fill="none" stroke="#222530" stroke-width="1" stroke-dasharray="4 4"/>
+            <text x="410" y="660" text-anchor="middle" fill="#6b7280" font-size="10" letter-spacing="2">APPLICATION</text>
+            <circle cx="410" cy="410" r="345" fill="none" stroke="#222530" stroke-width="1" stroke-dasharray="4 4"/>
+            <text x="410" y="772" text-anchor="middle" fill="#6b7280" font-size="10" letter-spacing="2">INTERNET · EDGE</text>
+
+            <!-- Orbital Edges -->
+            <template x-for="ed in orbitalLayout.edges" :key="ed.id">
+              <line :x1="ed.x1" :y1="ed.y1" :x2="ed.x2" :y2="ed.y2" stroke="#2e3342" stroke-width="1"/>
+            </template>
+
+            <!-- Orbital Nodes -->
+            <template x-for="nd in orbitalLayout.nodes" :key="nd.id">
+              <g class="cursor-pointer" @click="selectedAssetId = nd.id">
+                <circle :cx="nd.x" :cy="nd.y" :r="selectedAssetId === nd.id ? 11 : 8" :fill="nd.color" stroke="#ffffff" :stroke-width="selectedAssetId === nd.id ? 2 : 0.8"/>
+                <text x-show="nd.finding_count > 0" :x="nd.x + 14" :y="nd.y - 6" :fill="nd.color" font-size="10" font-weight="700" x-text="nd.finding_count"></text>
+                <text :x="nd.x" :y="nd.y + 22" text-anchor="middle" fill="#d1d5db" font-size="10.5" x-text="nd.shortLabel"></text>
+              </g>
+            </template>
+
+            <circle cx="410" cy="410" r="6" fill="#4f8df7"/>
+          </svg>
+
+          <!-- Floating Zoom Toolbar -->
+          <div class="absolute bottom-4 left-1/2 -translate-x-1/2 inline-flex items-center gap-2 bg-[#111216] border border-[#262934] rounded-full px-3 py-1.5 text-xs shadow-2xl">
+            <button @click="canvasZoom = Math.max(0.6, +(canvasZoom - 0.15).toFixed(2))" class="px-2 text-zinc-300 hover:text-white">−</button>
+            <span class="font-mono text-zinc-300 w-10 text-center" x-text="Math.round(canvasZoom * 100) + '%'"></span>
+            <button @click="canvasZoom = Math.min(1.6, +(canvasZoom + 0.15).toFixed(2))" class="px-2 text-zinc-300 hover:text-white">+</button>
+            <button @click="canvasZoom = 1" class="px-2 text-zinc-400 hover:text-white border-l border-[#262934] pl-2.5">Reset</button>
           </div>
         </div>
 
@@ -1336,7 +1752,13 @@
           llm: { mode: 'unconfigured', provider: '', model: '', has_api_key: false, warnings: [] },
           stats: { campaigns: 0, findings: 0, severity: {}, reports: 0, active_scans: 0 }
         },
-        mapData: { empty: true, campaign: null, zones: [], assets: [], other_campaigns: [], max_minute: 50 },
+        mapData: { empty: true, campaign: null, zones: [], assets: [], edges: [], attack_paths: [], other_campaigns: [], max_minute: 50 },
+        dashboardData: { counts: {}, severity: {}, severity_pct: {}, posture: [], last_campaigns: [] },
+        dashboardCampMode: 'table',
+        trendData: { points: [], delta: {} },
+        schedules: [],
+        schedForm: { name: '', target: '', agent: 'pentest', interval_hours: 24 },
+        canvasZoom: 1,
         overviewData: {},
         insightsData: { blast_radius: [], quick_wins: [], alerts: [] },
         triageMap: {},
@@ -1613,6 +2035,204 @@
           this.view = 'workspace';
           await this.loadMap(cid);
           if (this.workspaceTab === 'overview') await this.loadOverview();
+        },
+
+        fmtDelta(n) {
+          if (!n) return '';
+          return n > 0 ? `+${n}` : `${n}`;
+        },
+
+        get trendSparklines() {
+          const pts = this.trendData.points || [];
+          const build = (key) => {
+            if (!pts.length) return '';
+            const maxV = Math.max(1, ...pts.map(p => p.total || 0));
+            return pts.map((p, i) => {
+              const x = pts.length === 1 ? 120 : (10 + (i / (pts.length - 1)) * 220);
+              const y = 56 - ((p[key] || 0) / maxV) * 48;
+              return `${x.toFixed(1)},${y.toFixed(1)}`;
+            }).join(' ');
+          };
+          return { total: build('total'), critical: build('critical'), high: build('high'), medium: build('medium') };
+        },
+
+        get sunburstLayout() {
+          const cx = 380, cy = 380;
+          const assets = this.mapData.assets || [];
+          if (!assets.length) return { zones: [], assets: [], leaves: [] };
+          const totalSlices = assets.reduce((s, a) => s + Math.max(1, (a.findings || []).length), 0) || 1;
+          const zonesOut = [], assetsOut = [], leavesOut = [];
+          let cur = 0;
+
+          const byZone = {};
+          for (const a of assets) (byZone[a.zone || 'app'] ||= []).push(a);
+
+          for (const [zid, zAssets] of Object.entries(byZone)) {
+            const zStart = cur;
+            let zHasCrit = false, zHasHigh = false;
+            for (const a of zAssets) {
+              const fList = a.findings || [];
+              const sliceCount = Math.max(1, fList.length);
+              const aStart = cur;
+              const aSpan = (sliceCount / totalSlices) * 360;
+              const aEnd = aStart + aSpan;
+              cur = aEnd;
+
+              const topCol = a.severity_counts?.critical ? '#e04856' : (a.severity_counts?.high ? '#f59038' : (a.severity_counts?.medium ? '#f2d03b' : (a.finding_count ? '#4f8df7' : '#4b9e65')));
+              if (a.severity_counts?.critical) zHasCrit = true;
+              if (a.severity_counts?.high) zHasHigh = true;
+
+              assetsOut.push({ id: 'sa_' + a.id, assetId: a.id, path: describeArcBand(cx, cy, 130, 195, aStart, aEnd - 0.4), color: topCol });
+
+              if (!fList.length) {
+                const mid = (aStart + aEnd) / 2;
+                const lp = polarToCartesian(cx, cy, 265, mid);
+                leavesOut.push({
+                  id: 'sl_ok_' + a.id, assetId: a.id, finding: null,
+                  path: describeArcBand(cx, cy, 198, 332, aStart, aEnd - 0.5),
+                  color: '#4b9e65', label: 'OK', showLabel: aSpan > 7, lx: lp.x, ly: lp.y, rot: mid - 90
+                });
+              } else {
+                const fSpan = aSpan / fList.length;
+                fList.forEach((f, idx) => {
+                  const fs = aStart + idx * fSpan;
+                  const fe = fs + fSpan - 0.5;
+                  const mid = (fs + fe) / 2;
+                  const lp = polarToCartesian(cx, cy, 265, mid);
+                  leavesOut.push({
+                    id: 'sl_' + f.id, assetId: a.id, finding: { ...f, asset: a.label },
+                    path: describeArcBand(cx, cy, 198, 332, fs, Math.max(fs + 0.5, fe)),
+                    color: SEV_COLORS[f.severity] || '#4f8df7',
+                    label: (f.title || '').slice(0, 16), showLabel: fSpan > 8, lx: lp.x, ly: lp.y, rot: mid > 180 ? mid + 90 : mid - 90
+                  });
+                });
+              }
+            }
+            const zCol = zHasCrit ? '#7f1d27' : (zHasHigh ? '#7c3f12' : '#1f3a2b');
+            zonesOut.push({ id: 'sz_' + zid, path: describeArcBand(cx, cy, 72, 128, zStart, cur - 0.5), color: zCol });
+          }
+          return { zones: zonesOut, assets: assetsOut, leaves: leavesOut };
+        },
+
+        get archLayout() {
+          const zoneBoxes = [
+            { id: 'internet', label: 'Internet', x: 20, y: 180, w: 220, h: 300, stroke: '#be185d' },
+            { id: 'app', label: 'Application', x: 280, y: 110, w: 360, h: 460, stroke: '#7c3aed' },
+            { id: 'data', label: 'Data', x: 690, y: 30, w: 400, h: 210, stroke: '#16a34a' },
+            { id: 'edge', label: 'Edge & Tooling', x: 690, y: 270, w: 400, h: 380, stroke: '#2563eb' },
+          ];
+          const boxById = Object.fromEntries(zoneBoxes.map(b => [b.id, b]));
+          const byZone = { internet: [], app: [], data: [], edge: [] };
+          for (const a of (this.mapData.assets || [])) {
+            const z = a.zone === 'tooling' ? 'edge' : (byZone[a.zone] ? a.zone : 'app');
+            byZone[z].push(a);
+          }
+          const nodes = [];
+          const posById = {};
+          for (const [z, list] of Object.entries(byZone)) {
+            const b = boxById[z];
+            const cols = z === 'internet' ? 1 : 2;
+            const nw = Math.floor((b.w - 32 - (cols - 1) * 12) / cols);
+            list.forEach((a, i) => {
+              const col = i % cols, row = Math.floor(i / cols);
+              const x = b.x + 16 + col * (nw + 12);
+              const y = b.y + 38 + row * 44;
+              const borderColor = a.severity_counts?.critical ? '#e04856' : (a.severity_counts?.high ? '#f59038' : (a.severity_counts?.medium ? '#f2d03b' : '#323747'));
+              const item = { ...a, x, y, w: nw, h: 34, borderColor, shortLabel: a.label.slice(0, 20) };
+              nodes.push(item);
+              posById[a.id] = item;
+            });
+          }
+          const edges = [];
+          for (const [idx, e] of (this.mapData.edges || []).entries()) {
+            const s = posById[e.source || e.from], t = posById[e.target || e.to];
+            if (!s || !t) continue;
+            const x1 = s.x + s.w, y1 = s.y + s.h / 2, x2 = t.x, y2 = t.y + t.h / 2;
+            const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+            edges.push({
+              id: 'ae_' + idx, label: String(e.label || e.relation || e.type || '').slice(0, 10),
+              path: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`, mx, my
+            });
+          }
+          return { zoneBoxes, nodes, edges };
+        },
+
+        get orbitalLayout() {
+          const cx = 410, cy = 410;
+          const byRing = { 0: [], 1: [], 2: [] };
+          for (const a of (this.mapData.assets || [])) {
+            const r = a.zone === 'data' ? 0 : (a.zone === 'app' ? 1 : 2);
+            byRing[r].push(a);
+          }
+          const radii = { 0: 125, 1: 235, 2: 345 };
+          const nodes = [];
+          const posById = {};
+          for (const [ring, list] of Object.entries(byRing)) {
+            list.forEach((a, i) => {
+              const ang = (i / Math.max(1, list.length)) * 360;
+              const p = polarToCartesian(cx, cy, radii[ring], ang);
+              const color = a.severity_counts?.critical ? '#e04856' : (a.severity_counts?.high ? '#f59038' : (a.severity_counts?.medium ? '#f2d03b' : '#46c6d9'));
+              const item = { ...a, x: p.x, y: p.y, color, shortLabel: a.label.slice(0, 18) };
+              nodes.push(item);
+              posById[a.id] = item;
+            });
+          }
+          const edges = [];
+          for (const [idx, e] of (this.mapData.edges || []).entries()) {
+            const s = posById[e.source || e.from], t = posById[e.target || e.to];
+            if (s && t) edges.push({ id: 'oe_' + idx, x1: s.x, y1: s.y, x2: t.x, y2: t.y });
+          }
+          return { nodes, edges };
+        },
+
+        async loadDashboard() {
+          const res = await fetch('/api/dashboard');
+          if (res.ok) this.dashboardData = await res.json();
+        },
+
+        async loadTrends() {
+          const res = await fetch('/api/trends');
+          if (res.ok) this.trendData = await res.json();
+        },
+
+        async loadSchedules() {
+          const res = await fetch('/api/schedules');
+          if (res.ok) this.schedules = (await res.json()).schedules || [];
+        },
+
+        async createSchedule() {
+          const res = await fetch('/api/schedules', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(this.schedForm)
+          });
+          if (res.ok) {
+            this.schedForm = { name: '', target: '', agent: 'pentest', interval_hours: 24 };
+            this.showToast('Jadwal berhasil ditambahkan.');
+            await this.loadSchedules();
+          }
+        },
+
+        async toggleSchedule(id) {
+          await fetch(`/api/schedules/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+          await this.loadSchedules();
+        },
+
+        async runScheduleNow(id) {
+          const res = await fetch(`/api/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' });
+          if (res.ok) {
+            const d = await res.json();
+            this.view = 'logs';
+            this.showToast('Jadwal dijalankan sekarang.');
+            await this.loadScans();
+            if (d.scan) this.selectJob(d.scan);
+          }
+        },
+
+        async deleteSchedule(id) {
+          await fetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          this.showToast('Jadwal dihapus.');
+          await this.loadSchedules();
         },
 
         async loadOverview() {
