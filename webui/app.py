@@ -52,6 +52,7 @@ REPORTS_DIR = Path(os.environ.get("DARKMOON_REPORTS_DIR", str(ROOT_DIR / "report
 WEBUI_LOGS_DIR = ROOT_DIR / "sessions" / "webui-logs"
 CONF_AGENTS_DIR = ROOT_DIR / "conf" / "agents"
 ENV_FILE = ROOT_DIR / ".opencode.env"
+INTEGRATIONS_FILE = DATA_DIR / "webui-integrations.json"
 DARKMOON_SH = ROOT_DIR / "darkmoon.sh"
 
 # Allow importing DarkMoon's read-only local analytics modules from mcp/api
@@ -740,11 +741,13 @@ async def _run_scan_job(job: ScanJob, args: List[str]) -> None:
             job.status = "completed" if rc == 0 else "failed"
         job.save_meta()
         job.publish(f"[webui] Process exited with code {rc} (status: {job.status})")
+        asyncio.create_task(_dispatch_scan_webhook(job))
     except Exception as exc:  # noqa: BLE001
         job.ended_at = _now_iso()
         job.status = "failed"
         job.save_meta()
         job.publish(f"[webui] Error: {exc}")
+        asyncio.create_task(_dispatch_scan_webhook(job))
     finally:
         for fd in (slave_fd, master_fd):
             if fd is not None:
@@ -778,6 +781,14 @@ class TriageUpdateRequest(BaseModel):
     by_role: str = Field(default="Security Analyst", max_length=80)
     note: str = Field(default="", max_length=1000)
     action_id: str = Field(default="", max_length=128)
+
+
+class IntegrationsSettingsRequest(BaseModel):
+    webhook_enabled: bool = False
+    webhook_url: str = Field(default="", max_length=1000)
+    webhook_secret: str = Field(default="", max_length=256)
+    notify_on_complete: bool = True
+    notify_on_fail: bool = True
 
 
 class LlmSettingsRequest(BaseModel):
@@ -1619,3 +1630,184 @@ async def api_intel_insights(campaign_id: str):
         "quick_wins": quick_wins,
         "alerts": alerts,
     }
+
+
+# ---------------------------------------------------------------------------
+# Routes: n8n / Webhook Integrations & Prometheus /metrics (Grafana)
+# ---------------------------------------------------------------------------
+
+def _load_integrations() -> Dict[str, Any]:
+    default = {
+        "webhook_enabled": False,
+        "webhook_url": "",
+        "webhook_secret": "",
+        "notify_on_complete": True,
+        "notify_on_fail": True,
+    }
+    raw = _read_json_safe(INTEGRATIONS_FILE, default={})
+    if not isinstance(raw, dict):
+        return default
+    return {**default, **raw}
+
+
+def _send_webhook_sync(url: str, payload: Dict[str, Any], secret: str = "") -> Dict[str, Any]:
+    t0 = time.monotonic()
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "DarkMoon-WebUI/2.0",
+    }
+    if secret:
+        headers["X-DarkMoon-Token"] = secret
+    try:
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            ms = int((time.monotonic() - t0) * 1000)
+            return {"ok": 200 <= resp.status < 300, "status_code": resp.status, "latency_ms": ms, "message": f"HTTP {resp.status} ({ms} ms)"}
+    except urllib.error.HTTPError as exc:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {"ok": False, "status_code": exc.code, "latency_ms": ms, "message": f"HTTP {exc.code}: {exc.reason}"}
+    except Exception as exc:  # noqa: BLE001
+        ms = int((time.monotonic() - t0) * 1000)
+        return {"ok": False, "latency_ms": ms, "message": str(exc)}
+
+
+async def _dispatch_scan_webhook(job: ScanJob) -> None:
+    cfg = _load_integrations()
+    if not cfg.get("webhook_enabled") or not str(cfg.get("webhook_url") or "").strip():
+        return
+    if job.status == "completed" and not cfg.get("notify_on_complete", True):
+        return
+    if job.status == "failed" and not cfg.get("notify_on_fail", True):
+        return
+    if job.status not in ("completed", "failed"):
+        return
+
+    campaigns = load_all_campaigns()
+    sev_totals = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+    for c in campaigns:
+        for k, v in (c.get("severity_counts") or {}).items():
+            sev_totals[k] = sev_totals.get(k, 0) + v
+
+    payload = {
+        "event": "darkmoon.scan.finished",
+        "timestamp": _now_iso(),
+        "scan": {
+            "id": job.id,
+            "target": job.target,
+            "agent": job.agent,
+            "status": job.status,
+            "session_id": job.session_id,
+            "return_code": job.return_code,
+            "started_at": job.started_at,
+            "ended_at": job.ended_at,
+        },
+        "summary": {
+            "campaigns": len(campaigns),
+            "severity": sev_totals,
+            "total_findings": sum(sev_totals.values()),
+        },
+    }
+    loop = asyncio.get_running_loop()
+    res = await loop.run_in_executor(None, _send_webhook_sync, str(cfg["webhook_url"]).strip(), payload, str(cfg.get("webhook_secret") or ""))
+    job.publish(f"[webui] Webhook delivery: {'OK' if res.get('ok') else 'FAILED'} ({res.get('message')})")
+
+
+@app.get("/api/settings/integrations")
+async def api_get_integrations():
+    cfg = _load_integrations()
+    return {
+        "webhook_enabled": bool(cfg.get("webhook_enabled")),
+        "webhook_url": cfg.get("webhook_url", ""),
+        "has_secret": bool(cfg.get("webhook_secret")),
+        "notify_on_complete": bool(cfg.get("notify_on_complete", True)),
+        "notify_on_fail": bool(cfg.get("notify_on_fail", True)),
+    }
+
+
+@app.post("/api/settings/integrations")
+async def api_save_integrations(req: IntegrationsSettingsRequest):
+    existing = _load_integrations()
+    url = req.webhook_url.strip()
+    if req.webhook_enabled and not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Webhook URL harus diawali http:// atau https://")
+    secret = req.webhook_secret.strip() or existing.get("webhook_secret", "")
+    data = {
+        "webhook_enabled": req.webhook_enabled,
+        "webhook_url": url,
+        "webhook_secret": secret,
+        "notify_on_complete": req.notify_on_complete,
+        "notify_on_fail": req.notify_on_fail,
+    }
+    INTEGRATIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    INTEGRATIONS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    try:
+        os.chmod(INTEGRATIONS_FILE, 0o600)
+    except OSError:
+        pass
+    return {"saved": True, "webhook_enabled": data["webhook_enabled"], "webhook_url": data["webhook_url"], "has_secret": bool(secret)}
+
+
+@app.post("/api/settings/integrations/test")
+async def api_test_integrations(req: IntegrationsSettingsRequest):
+    existing = _load_integrations()
+    url = req.webhook_url.strip() or str(existing.get("webhook_url") or "").strip()
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Masukkan Webhook URL yang valid (http:// atau https://).")
+    secret = req.webhook_secret.strip() or str(existing.get("webhook_secret") or "")
+    payload = {
+        "event": "darkmoon.test",
+        "timestamp": _now_iso(),
+        "message": "Test webhook from DarkMoon Community Web Console",
+    }
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _send_webhook_sync, url, payload, secret)
+
+
+@app.get("/api/integrations/grafana-dashboard")
+async def api_grafana_dashboard_download():
+    dash_path = WEBUI_DIR / "grafana-dashboard.json"
+    if not dash_path.exists():
+        raise HTTPException(status_code=404, detail="Grafana template not found")
+    return PlainTextResponse(
+        dash_path.read_text(encoding="utf-8"),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="darkmoon-grafana-dashboard.json"'},
+    )
+
+
+@app.get("/metrics", response_class=PlainTextResponse)
+async def prometheus_metrics():
+    """Prometheus-compatible metrics endpoint for Grafana security-posture dashboards."""
+    campaigns = load_all_campaigns()
+    sev_totals = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+    for c in campaigns:
+        for k, v in (c.get("severity_counts") or {}).items():
+            if k in sev_totals:
+                sev_totals[k] += int(v)
+    docker = check_docker_status()
+    active_scans = sum(1 for j in SCAN_JOBS.values() if j.status == "running")
+    reports_count = len(list_report_files())
+
+    lines = [
+        "# HELP darkmoon_campaigns_total Total security assessment campaigns in local store",
+        "# TYPE darkmoon_campaigns_total gauge",
+        f"darkmoon_campaigns_total {len(campaigns)}",
+        "# HELP darkmoon_findings_total Total findings grouped by severity",
+        "# TYPE darkmoon_findings_total gauge",
+    ]
+    for sev, count in sev_totals.items():
+        lines.append(f'darkmoon_findings_total{{severity="{sev}"}} {count}')
+    lines.extend([
+        "# HELP darkmoon_active_scans Currently running assessment scans",
+        "# TYPE darkmoon_active_scans gauge",
+        f"darkmoon_active_scans {active_scans}",
+        "# HELP darkmoon_reports_total Total Markdown reports stored locally",
+        "# TYPE darkmoon_reports_total gauge",
+        f"darkmoon_reports_total {reports_count}",
+        "# HELP darkmoon_container_up Docker container running status (1=running, 0=stopped)",
+        "# TYPE darkmoon_container_up gauge",
+        f'darkmoon_container_up{{container="opencode"}} {1 if docker["containers"]["opencode"]["running"] else 0}',
+        f'darkmoon_container_up{{container="darkmoon"}} {1 if docker["containers"]["darkmoon"]["running"] else 0}',
+    ])
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")

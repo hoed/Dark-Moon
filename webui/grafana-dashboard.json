@@ -1,0 +1,53 @@
+{
+  "title": "DarkMoon Community — Security Posture",
+  "uid": "darkmoon-community-posture",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "tags": ["darkmoon", "security", "pentest"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total Campaigns",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "darkmoon_campaigns_total", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Critical Findings",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "red" } } },
+      "targets": [{ "expr": "darkmoon_findings_total{severity=\"critical\"}", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Active Scans",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "darkmoon_active_scans", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Containers Up",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "sum(darkmoon_container_up)", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Findings by Severity Over Time",
+      "gridPos": { "x": 0, "y": 4, "w": 16, "h": 8 },
+      "targets": [{ "expr": "darkmoon_findings_total", "legendFormat": "{{severity}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "piechart",
+      "title": "Severity Distribution",
+      "gridPos": { "x": 16, "y": 4, "w": 8, "h": 8 },
+      "targets": [{ "expr": "darkmoon_findings_total", "legendFormat": "{{severity}}", "refId": "A" }]
+    }
+  ]
+}
