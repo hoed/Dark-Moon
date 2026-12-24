@@ -186,11 +186,8 @@
               DM
             </div>
             <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
-                <h2 class="text-sm font-semibold text-white truncate" x-text="mapData.campaign?.name || 'No Campaigns Yet'"></h2>
-                <span x-show="mapData.is_demo" x-cloak class="px-1.5 py-0.5 text-[9px] rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 uppercase font-semibold">Preview</span>
-              </div>
-              <p class="text-xs text-zinc-400 mt-0.5" x-text="(mapData.campaign?.status || 'Ready') + ' · ' + (mapData.campaign?.date || '-')"></p>
+              <h2 class="text-sm font-semibold text-white truncate" x-text="mapData.campaign?.name || 'No Campaigns Yet'"></h2>
+              <p class="text-xs text-zinc-400 mt-0.5" x-text="mapData.campaign ? (mapData.campaign.status + ' · ' + mapData.campaign.date) : 'Siap menjalankan assessment'"></p>
             </div>
           </div>
           <button @click="loadMap(mapData.campaign?.id)" title="Reload Campaign" class="text-zinc-500 hover:text-white p-1.5 rounded-lg hover:bg-white/5">
@@ -474,6 +471,19 @@
             <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#f2d03b]"></span>Medium</span>
             <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#46c6d9]"></span>Low</span>
             <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-[#4f8df7]"></span>Info</span>
+          </div>
+
+          <!-- Clean Empty State Overlay when no real campaigns exist yet -->
+          <div x-show="mapData.empty" x-cloak
+               class="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div class="pointer-events-auto dm-panel border rounded-2xl px-6 py-5 text-center max-w-sm shadow-2xl space-y-3">
+              <p class="text-sm font-semibold text-white">Belum ada data campaign</p>
+              <p class="text-xs text-zinc-400 leading-relaxed">Jalankan assessment pertama Anda untuk memetakan asset, findings, dan timeline secara otomatis dari local store DarkMoon.</p>
+              <button @click="showNewCampaign = true"
+                      class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition">
+                + New campaign
+              </button>
+            </div>
           </div>
         </div>
 
@@ -918,22 +928,36 @@
         <button @click="showDockerModal = false" class="text-zinc-400 hover:text-white">✕</button>
       </div>
       <div class="space-y-2 text-xs">
-        <div class="dm-card border rounded-xl p-3 flex items-center justify-between">
+        <div class="dm-card border rounded-xl p-3 flex items-center justify-between gap-2">
           <span class="font-mono text-zinc-200">opencode</span>
-          <span :class="status.docker.containers.opencode.running ? 'text-emerald-400' : 'text-[#e04856]'"
-                x-text="status.docker.containers.opencode.running ? '● running' : '○ stopped'"></span>
+          <div class="flex items-center gap-2">
+            <span :class="status.docker.containers.opencode.running ? 'text-emerald-400' : 'text-[#e04856]'"
+                  x-text="status.docker.containers.opencode.running ? '● running' : '○ stopped'"></span>
+            <button @click="restartContainer('opencode')" :disabled="dockerBusy"
+                    class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[10px] text-zinc-200">Restart</button>
+          </div>
         </div>
-        <div class="dm-card border rounded-xl p-3 flex items-center justify-between">
+        <div class="dm-card border rounded-xl p-3 flex items-center justify-between gap-2">
           <span class="font-mono text-zinc-200">darkmoon</span>
-          <span :class="status.docker.containers.darkmoon.running ? 'text-emerald-400' : 'text-[#e04856]'"
-                x-text="status.docker.containers.darkmoon.running ? '● running' : '○ stopped'"></span>
+          <div class="flex items-center gap-2">
+            <span :class="status.docker.containers.darkmoon.running ? 'text-emerald-400' : 'text-[#e04856]'"
+                  x-text="status.docker.containers.darkmoon.running ? '● running' : '○ stopped'"></span>
+            <button @click="restartContainer('darkmoon')" :disabled="dockerBusy"
+                    class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[10px] text-zinc-200">Restart</button>
+          </div>
         </div>
         <div class="dm-card border rounded-xl p-3 flex items-center justify-between">
           <span class="text-zinc-400">Active LLM</span>
           <span class="font-mono text-zinc-200 truncate max-w-[200px]" x-text="status.llm.model ? (status.llm.provider + '/' + status.llm.model) : 'Not set'"></span>
         </div>
+        <div x-show="mcpBootLog" x-cloak class="bg-[#050608] border border-[#23262f] rounded-xl p-2.5 max-h-40 overflow-y-auto dm-scroll">
+          <pre class="font-mono text-[10px] text-zinc-300 whitespace-pre-wrap" x-text="mcpBootLog"></pre>
+        </div>
       </div>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between items-center gap-2">
+        <button @click="loadMcpBootLog()" class="px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 text-xs text-zinc-300">
+          MCP Boot Log
+        </button>
         <button @click="startDockerStack()" :disabled="dockerBusy"
                 class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-semibold">
           <span x-text="dockerBusy ? 'Starting...' : 'Start / Sync Containers'"></span>
@@ -950,7 +974,7 @@
     <div @click.outside="showSearchModal = false" class="dm-panel border rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl">
       <div class="p-3 border-b border-[#23262f] flex items-center gap-2">
         <span class="text-zinc-500 pl-2">🔍</span>
-        <input x-ref="searchInput" type="text" x-model="globalSearch" placeholder="Cari finding, asset, atau CWE..."
+        <input x-ref="searchInput" type="text" x-model="globalSearch" @input.debounce.250ms="runGlobalSearch()" placeholder="Cari finding, asset, atau CWE..."
                class="w-full bg-transparent text-sm text-white focus:outline-none py-1"/>
         <button @click="showSearchModal = false" class="text-xs text-zinc-500 px-2">ESC</button>
       </div>
@@ -1043,11 +1067,13 @@
           llm: { mode: 'unconfigured', provider: '', model: '', has_api_key: false, warnings: [] },
           stats: { campaigns: 0, findings: 0, severity: {}, reports: 0, active_scans: 0 }
         },
-        mapData: { is_demo: false, campaign: null, zones: [], assets: [], other_campaigns: [], max_minute: 50 },
+        mapData: { empty: true, campaign: null, zones: [], assets: [], other_campaigns: [], max_minute: 50 },
         overviewData: {},
         selectedAssetId: null,
         railSeverityFilter: 'all',
         selectedFinding: null,
+        mcpBootLog: '',
+        searchResults: [],
         launchForm: { target: '', extra_prompt: '', session_id: '' },
         launching: false,
         dockerBusy: false,
@@ -1103,9 +1129,17 @@
           }
         },
 
-        openSearch() {
+        async openSearch() {
           this.showSearchModal = true;
+          await this.runGlobalSearch();
           this.$nextTick(() => this.$refs.searchInput?.focus());
+        },
+
+        async runGlobalSearch() {
+          const params = new URLSearchParams();
+          if (this.globalSearch.trim()) params.set('q', this.globalSearch.trim());
+          const res = await fetch('/api/findings?' + params.toString());
+          if (res.ok) this.searchResults = ((await res.json()).findings || []).slice(0, 25);
         },
 
         get selectedAsset() {
@@ -1145,13 +1179,7 @@
         },
 
         get globalSearchResults() {
-          const q = this.globalSearch.trim().toLowerCase();
-          const all = [];
-          for (const a of (this.mapData.assets || [])) {
-            for (const f of (a.findings || [])) all.push({ ...f, asset: a.label });
-          }
-          if (!q) return all.slice(0, 12);
-          return all.filter(f => JSON.stringify(f).toLowerCase().includes(q)).slice(0, 20);
+          return this.searchResults;
         },
 
         get mapLayout() {
@@ -1394,9 +1422,23 @@
           });
         },
 
+        async restartContainer(name) {
+          this.dockerBusy = true;
+          try {
+            const res = await fetch(`/api/docker/restart/${encodeURIComponent(name)}`, { method: 'POST' });
+            const data = await res.json();
+            this.showToast(data.ok ? `Container ${name} di-restart.` : (`Restart gagal: ` + data.output), data.ok ? 'success' : 'error');
+            await this.refreshStatus();
+          } finally { this.dockerBusy = false; }
+        },
+
+        async loadMcpBootLog() {
+          const res = await fetch('/api/docker/mcp-log');
+          if (res.ok) this.mcpBootLog = (await res.text()) || '(log kosong)';
+        },
+
         async loadFindings() {
           const params = new URLSearchParams();
-          if (this.mapData.is_demo) params.set('campaign_id', 'demo_preview');
           if (this.findingFilter.severity !== 'all') params.set('severity', this.findingFilter.severity);
           if (this.findingFilter.q.trim()) params.set('q', this.findingFilter.q.trim());
           const res = await fetch('/api/findings?' + params.toString());

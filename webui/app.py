@@ -348,116 +348,10 @@ def list_report_files() -> List[Dict[str, Any]]:
     return sorted(seen.values(), key=lambda x: x["modified"], reverse=True)
 
 
-def build_demo_map() -> Dict[str, Any]:
-    """Sample Campaign Map structure so the radial visualization can be explored before the first scan."""
-    assets = [
-        {
-            "id": "asset_rest_api",
-            "label": "REST API (/api/*)",
-            "zone": "edge",
-            "node_type": "endpoint",
-            "findings": [
-                {"id": "d1", "title": "Authentication Input Validation Flaw", "severity": "critical", "minute": 6, "status": "CONFIRMED", "cwe": "CWE-89", "cvss_score": "9.8", "target": "/api/login", "description": "Sample preview item showing how critical API findings appear on the Campaign Map.", "remediation": "Use parameterized queries and strict input validation."},
-                {"id": "d2", "title": "Database Query Parameter Exposure", "severity": "critical", "minute": 9, "status": "CONFIRMED", "cwe": "CWE-89", "cvss_score": "9.4", "target": "/api/products", "description": "Sample preview item demonstrating high-impact database exposure.", "remediation": "Enforce ORM parameter binding and least-privilege DB roles."},
-                {"id": "d3", "title": "Cross-User Resource Access Control Issue", "severity": "high", "minute": 11, "status": "CONFIRMED", "cwe": "CWE-639", "cvss_score": "8.1", "target": "/api/baskets/:id", "description": "Sample preview item showing an authorization boundary issue.", "remediation": "Verify resource ownership on every server-side request."},
-                {"id": "d4", "title": "Unauthenticated User Directory Exposure", "severity": "critical", "minute": 11, "status": "CONFIRMED", "cwe": "CWE-284", "cvss_score": "9.1", "target": "/api/users", "description": "Sample preview item showing missing authentication on sensitive endpoint.", "remediation": "Require valid session tokens and role checks."},
-                {"id": "d5", "title": "Output Encoding Issue in User Content", "severity": "high", "minute": 13, "status": "CONFIRMED", "cwe": "CWE-79", "cvss_score": "7.5", "target": "/api/feedback", "description": "Sample preview item for client-side content sanitization.", "remediation": "Upgrade sanitizer library and enforce strict CSP headers."},
-                {"id": "d6", "title": "Missing Integrity Check on User Identifier", "severity": "medium", "minute": 13, "status": "CONFIRMED", "cwe": "CWE-639", "cvss_score": "5.4", "target": "/api/feedback", "description": "Sample preview item for server-derived user identity.", "remediation": "Derive user identity strictly from authenticated session context."},
-                {"id": "d7", "title": "Verbose Error Stack Trace Disclosure", "severity": "low", "minute": 18, "status": "CONFIRMED", "cwe": "CWE-209", "cvss_score": "3.7", "target": "/api/orders", "description": "Sample preview item for error handling hardening.", "remediation": "Return generic error messages in production mode."},
-            ],
-        },
-        {
-            "id": "asset_ftp",
-            "label": "File Directory (/files/)",
-            "zone": "edge",
-            "node_type": "file_exposed",
-            "findings": [
-                {"id": "d8", "title": "Public Directory Listing Enabled", "severity": "high", "minute": 15, "status": "CONFIRMED", "cwe": "CWE-548", "cvss_score": "7.2", "target": "/files/", "description": "Sample preview item for exposed static files.", "remediation": "Disable directory indexing and restrict sensitive backups."},
-                {"id": "d9", "title": "Backup Archive Accessible Over HTTP", "severity": "medium", "minute": 21, "status": "CONFIRMED", "cwe": "CWE-530", "cvss_score": "5.8", "target": "/files/backup.bak", "description": "Sample preview item for exposed backup artifact.", "remediation": "Remove backup files from public web roots."},
-            ],
-        },
-        {
-            "id": "asset_spa",
-            "label": "Web SPA Frontend",
-            "zone": "app",
-            "node_type": "application",
-            "findings": [
-                {"id": "d10", "title": "Client-Side Route Guard Bypass", "severity": "high", "minute": 19, "status": "CONFIRMED", "cwe": "CWE-602", "cvss_score": "7.4", "target": "/#/admin", "description": "Sample preview item for client-only access controls.", "remediation": "Enforce authorization checks on backend APIs."},
-                {"id": "d11", "title": "Outdated Frontend Dependency", "severity": "medium", "minute": 24, "status": "CONFIRMED", "cwe": "CWE-1104", "cvss_score": "5.3", "target": "frontend bundle", "description": "Sample preview item for vulnerable library version.", "remediation": "Update dependencies and enable automated SCA checks."},
-                {"id": "d12", "title": "Missing Security Response Headers", "severity": "low", "minute": 28, "status": "CONFIRMED", "cwe": "CWE-693", "cvss_score": "3.1", "target": "/", "description": "Sample preview item for HTTP hardening headers.", "remediation": "Add HSTS, X-Content-Type-Options, and Content-Security-Policy."},
-            ],
-        },
-        {
-            "id": "asset_express",
-            "label": "Express Application",
-            "zone": "app",
-            "node_type": "application",
-            "findings": [
-                {"id": "d13", "title": "Weak Session Token Configuration", "severity": "high", "minute": 22, "status": "CONFIRMED", "cwe": "CWE-345", "cvss_score": "8.0", "target": "auth middleware", "description": "Sample preview item for JWT/session hardening.", "remediation": "Use strong asymmetric keys and enforce algorithm allowlists."},
-                {"id": "d14", "title": "Unrestricted Rate Limiting on Auth", "severity": "medium", "minute": 32, "status": "CONFIRMED", "cwe": "CWE-307", "cvss_score": "6.1", "target": "/login", "description": "Sample preview item for missing brute-force protection.", "remediation": "Implement adaptive rate limiting and lockout policies."},
-            ],
-        },
-        {
-            "id": "asset_sqlite",
-            "label": "SQLite Database",
-            "zone": "data",
-            "node_type": "database",
-            "findings": [
-                {"id": "d15", "title": "Weak Password Hashing Algorithm", "severity": "critical", "minute": 35, "status": "CONFIRMED", "cwe": "CWE-916", "cvss_score": "9.0", "target": "users table", "description": "Sample preview item for legacy unsalted hashing.", "remediation": "Migrate password hashing to Argon2id or bcrypt."},
-                {"id": "d16", "title": "Unencrypted Sensitive Fields at Rest", "severity": "high", "minute": 41, "status": "CONFIRMED", "cwe": "CWE-311", "cvss_score": "7.1", "target": "app.sqlite", "description": "Sample preview item for data-at-rest protection.", "remediation": "Encrypt sensitive PII columns using managed KMS keys."},
-            ],
-        },
-        {
-            "id": "asset_metrics",
-            "label": "Internal Metrics Endpoint",
-            "zone": "tooling",
-            "node_type": "tool_exposed",
-            "findings": [
-                {"id": "d17", "title": "Unauthenticated Telemetry Endpoint", "severity": "medium", "minute": 44, "status": "CONFIRMED", "cwe": "CWE-200", "cvss_score": "5.0", "target": "/metrics", "description": "Sample preview item for exposed observability metrics.", "remediation": "Restrict /metrics to internal monitoring networks only."},
-            ],
-        },
-    ]
-
-    for a in assets:
-        counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
-        for f in a["findings"]:
-            counts[f["severity"]] += 1
-        a["severity_counts"] = counts
-        a["finding_count"] = len(a["findings"])
-
-    total_findings = sum(a["finding_count"] for a in assets)
-    total_crit = sum(a["severity_counts"]["critical"] for a in assets)
-    zone_counts = {z: sum(a["finding_count"] for a in assets if a["zone"] == z) for z in ZONE_ORDER}
-
-    return {
-        "is_demo": True,
-        "campaign": {
-            "id": "demo_preview",
-            "name": "darkmoon-preview-lab",
-            "target": "demo-app.local",
-            "status": "Completed",
-            "date": "Preview Mode",
-            "finding_count": total_findings,
-            "critical_count": total_crit,
-            "asset_count": len(assets),
-            "paths_count": 2,
-        },
-        "zones": [{"id": z, "label": ZONE_LABELS[z], "count": zone_counts[z]} for z in ZONE_ORDER],
-        "assets": assets,
-        "other_campaigns": [
-            {"id": "demo_preview", "name": "darkmoon-preview-lab", "critical": total_crit, "date": "Preview Mode"},
-        ],
-        "max_minute": 50,
-    }
-
-
-def build_campaign_map(campaign_id: Optional[str] = None, allow_demo: bool = False) -> Dict[str, Any]:
+def build_campaign_map(campaign_id: Optional[str] = None) -> Dict[str, Any]:
     campaigns = load_all_campaigns()
     if not campaigns:
-        if allow_demo:
-            return build_demo_map()
         return {
-            "is_demo": False,
             "empty": True,
             "campaign": None,
             "zones": [{"id": z, "label": ZONE_LABELS[z], "count": 0} for z in ZONE_ORDER],
@@ -565,7 +459,6 @@ def build_campaign_map(campaign_id: Optional[str] = None, allow_demo: bool = Fal
     ]
 
     return {
-        "is_demo": False,
         "empty": False,
         "campaign": {
             "id": cid,
@@ -737,41 +630,12 @@ async def get_status():
 
 
 @app.get("/api/map")
-async def api_map(
-    campaign_id: Optional[str] = Query(default=None),
-    demo: bool = Query(default=False),
-):
-    if campaign_id == "demo_preview" or demo:
-        return build_demo_map()
-    return build_campaign_map(campaign_id=campaign_id, allow_demo=True)
+async def api_map(campaign_id: Optional[str] = Query(default=None)):
+    return build_campaign_map(campaign_id=campaign_id)
 
 
 @app.get("/api/overview/{campaign_id}")
 async def api_overview(campaign_id: str):
-    if campaign_id == "demo_preview":
-        return {
-            "is_demo": True,
-            "executive": {
-                "score": {"grade": "D", "value": 42, "label": "High Risk (Preview)"},
-                "coverage": "Preview mode: 6 assets mapped across 4 zones.",
-            },
-            "treatment_plan": [
-                {"priority": 1, "asset": "REST API (/api/*)", "action": "Enforce parameterized database queries and strict authentication checks", "severity": "critical"},
-                {"priority": 2, "asset": "SQLite Database", "action": "Upgrade password hashing to Argon2id and encrypt sensitive columns", "severity": "critical"},
-                {"priority": 3, "asset": "Express Application", "action": "Harden JWT verification and enable rate limiting on authentication routes", "severity": "high"},
-            ],
-            "frameworks": [
-                {"name": "OWASP Top 10", "status": "Attention Needed", "impacted": 6},
-                {"name": "ISO 27001", "status": "Partial", "impacted": 4},
-                {"name": "GDPR", "status": "Attention Needed", "impacted": 3},
-                {"name": "NIS2", "status": "Partial", "impacted": 2},
-            ],
-            "attack_paths": [
-                {"title": "REST API (/api/*) → SQLite Database", "kind": "Possible Attack Path", "steps": 2, "impact": "Critical"},
-                {"title": "Web SPA Frontend → Express Application → REST API (/api/*)", "kind": "Possible Attack Path", "steps": 3, "impact": "High"},
-            ],
-        }
-
     if not _is_safe_id(campaign_id):
         raise HTTPException(status_code=400, detail="Invalid campaign ID")
 
@@ -807,7 +671,6 @@ async def api_overview(campaign_id: str):
         pass
 
     return {
-        "is_demo": False,
         "executive": executive,
         "treatment_plan": treatment,
         "frameworks": frameworks,
@@ -831,11 +694,7 @@ async def api_findings(
     q: Optional[str] = Query(default=None),
 ):
     findings: List[Dict[str, Any]] = []
-    if campaign_id == "demo_preview":
-        for a in build_demo_map()["assets"]:
-            for f in a["findings"]:
-                findings.append({**f, "asset": a["label"], "campaign_id": "demo_preview"})
-    elif campaign_id:
+    if campaign_id:
         if not _is_safe_id(campaign_id):
             raise HTTPException(status_code=400, detail="Invalid campaign ID")
         findings = load_campaign_vulns(campaign_id)
@@ -1099,3 +958,39 @@ async def api_docker_up():
         }
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "output": str(exc), "docker": check_docker_status()}
+
+
+@app.post("/api/docker/restart/{container}")
+async def api_docker_restart(container: str):
+    if container not in ("opencode", "darkmoon"):
+        raise HTTPException(status_code=400, detail="Invalid container name")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "restart", container,
+            cwd=str(ROOT_DIR),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
+        return {
+            "ok": proc.returncode == 0,
+            "output": out.decode("utf-8", errors="replace").strip(),
+            "docker": check_docker_status(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "output": str(exc), "docker": check_docker_status()}
+
+
+@app.get("/api/docker/mcp-log", response_class=PlainTextResponse)
+async def api_docker_mcp_boot_log():
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "exec", "opencode", "cat", "/tmp/darkmoon-mcp-boot.log",
+            cwd=str(ROOT_DIR),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+        return out.decode("utf-8", errors="replace")
+    except Exception as exc:  # noqa: BLE001
+        return f"Unable to read MCP boot log: {exc}"
