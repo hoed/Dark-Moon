@@ -134,6 +134,53 @@ how to put `./workflows` back for the previous image: [Updating, resuming a sess
 
 ---
 
+## Local Web Console (Web UI)
+
+This workspace includes a lightweight, single-service **DarkMoon Web Console** built with **FastAPI + Tailwind CSS + Alpine.js** (zero Node.js build step) that runs on the host and connects directly to DarkMoon's Docker stack and local store (`darkmoon-settings/`, `reports/`, `sessions/`, `.opencode.env`).
+
+### Launch the Web Console
+
+```bash
+./start-webui.sh
+# Opens on http://127.0.0.1:8080
+```
+
+Optional host/port overrides:
+
+```bash
+DARKMOON_WEB_HOST=0.0.0.0 DARKMOON_WEB_PORT=8080 ./start-webui.sh
+```
+
+> **Prerequisites:** Python 3 with `fastapi`, `uvicorn`, `jinja2`, and `websockets` installed on the host, plus Docker running the `darkmoon` and `opencode` containers.
+
+### Key Capabilities
+
+- **Campaign Map & Overview (`Map | Overview`)**
+  - Interactive radial **Campaign Map** grouping assets by zone (`Edge`, `Application`, `Data`, `Tooling`, `Internet`) using `mcp/api/zones.py` and `mcp/api/infrastructure_graph.py`, with clickable severity rings, asset bubbles, and discovery timeline dots.
+  - **Overview** tab integrating `mcp/api` local analytics: Executive Posture, **Blast Radius** (top exposed assets), **Smart Quick-Win Remediations**, **Interactive Attack Paths Graph**, Prioritized Treatment Plan, and Compliance Frameworks.
+- **Assessment Launcher & Live Logs (`+ New campaign` / Logs)**
+  - **Smart Target Profiler** suggests relevant specialist agents (from all 51 agents in `conf/agents/`) and a tailored scope prompt based on target syntax.
+  - Real-time PTY-backed WebSocket streaming of `./darkmoon.sh` output, persistent run logs in `sessions/webui-logs/`, **Saved OpenCode Sessions** read from `darkmoon-settings/opencode.db`, live MCP tool logs (`--log <session_id>`), and **Smart Log Diagnostics** for common LLM/MCP errors.
+- **Findings, Triage, Reports & Exports**
+  - Filterable **Findings Explorer** with global search (`/` shortcut), raw evidence modal, and **Analyst Triage** (`open`, `in_progress`, `applied`, `risk_accepted`, `false_positive`) persisted to `darkmoon-settings/triage/` and `darkmoon-settings/treatments/`.
+  - Rendered **Markdown Reports** viewer (`./reports/`) plus one-click **CSV**, **JSON**, and **Print / PDF** exports.
+- **LLM Settings & Docker Stack Controls**
+  - Configure Cloud API (Anthropic, OpenRouter, OpenAI), Local/Custom (Ollama/llama.cpp), On-Prem Anthropic, or Azure directly in `.opencode.env` with **⚡ Test Connection** (checks live connectivity and model catalog availability) and container recreate.
+  - **Docker Stack (`DM` button)** for container health, **Start / Sync Containers** (`docker compose up -d`), per-container **Restart**, and **MCP Boot Log** inspection.
+
+### LLM Configuration Notes
+
+- **OpenRouter:** Model IDs must include the vendor prefix (e.g., `anthropic/claude-sonnet-4.6` or `anthropic/claude-opus-4.6`).
+- **Local Ollama:** Ollama must be installed on the host and listening on `0.0.0.0:11434` (`OLLAMA_HOST=0.0.0.0:11434`). Use your host LAN IP (e.g., `http://192.168.x.x:11434/v1`) instead of `localhost`/`127.0.0.1` so the `opencode` container can reach it.
+
+### Web UI Files
+
+- `webui/app.py` — FastAPI backend (REST + WebSocket APIs, PTY runner, diagnostics, triage, exports, and intelligence endpoints)
+- `webui/templates/index.html` — Single-page obsidian Web Console UI
+- `start-webui.sh` — Startup launcher script
+
+---
+
 ## Feature grid
 
 | | |
