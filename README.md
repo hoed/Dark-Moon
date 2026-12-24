@@ -174,39 +174,39 @@ DARKMOON_WEB_HOST=0.0.0.0 DARKMOON_WEB_PORT=8080 ./start-webui.sh
 - **OpenRouter:** Model IDs must include the vendor prefix (e.g., `anthropic/claude-sonnet-4.6` or `anthropic/claude-opus-4.6`).
 - **Local Ollama:** Ollama must be installed on the host and listening on `0.0.0.0:11434` (`OLLAMA_HOST=0.0.0.0:11434`). Use your host LAN IP (e.g., `http://192.168.x.x:11434/v1`) instead of `localhost`/`127.0.0.1` so the `opencode` container can reach it.
 
-#### Cara Memasang & Menjalankan Local LLM (Ollama)
+#### Installing & Running a Local LLM (Ollama)
 
-Jika ingin tetap memakai Ollama di komputer ini, jalankan urutan berikut di terminal:
+To run DarkMoon with a local Ollama instance on the host, follow these steps in your terminal:
 
 1. **Install Ollama:**
    ```bash
    curl -fsSL https://ollama.com/install.sh | sh
    ```
 
-2. **Agar bisa diakses dari dalam Docker, jalankan Ollama di `0.0.0.0:11434`:**
+2. **Expose Ollama on `0.0.0.0:11434` so it is reachable from inside Docker:**
    ```bash
    sudo mkdir -p /etc/systemd/system/ollama.service.d
    printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\n' | sudo tee /etc/systemd/system/ollama.service.d/override.conf
    sudo systemctl daemon-reload && sudo systemctl restart ollama
    ```
 
-3. **Download model yang muat di RAM 7.6 GB** *(mis. 3B atau 7B)*:
+3. **Pull a model that fits your available RAM** *(e.g. 7B, or 3B on ~8 GB RAM hosts)*:
    ```bash
    ollama pull qwen2.5-coder:7b
    ```
-   *(Jika terasa berat/lambat di RAM 7.6 GB, pakai versi lebih ringan: `ollama pull qwen2.5-coder:3b`.)*
+   *(If 7B is too slow on ~8 GB RAM, use a lighter model such as `ollama pull qwen2.5-coder:3b`.)*
 
-4. **Cek IP LAN komputer Anda:**
+4. **Check your host LAN IP address:**
    ```bash
    hostname -I | awk '{print $1}'
    ```
 
-5. **Isi di Web UI → LLM Settings → tab `Local / Custom`:**
+5. **Configure in Web UI → LLM Settings → `Local / Custom` tab:**
    - **Provider ID:** `ollama`
    - **Display Name:** `Ollama (local)`
-   - **Base URL:** `http://<IP-DARI-LANGKAH-4>:11434/v1` *(contoh: `http://192.168.1.15:11434/v1`)*
-   - **Model Name:** `qwen2.5-coder:7b` *(harus sama persis dengan output `ollama list`)*
-   - Klik **⚡ Test Connection** → pastikan hijau → klik **Simpan & Terapkan**.
+   - **Base URL:** `http://<HOST-LAN-IP>:11434/v1` *(e.g. `http://192.168.1.15:11434/v1`)*
+   - **Model Name:** `qwen2.5-coder:7b` *(must match the exact tag shown by `ollama list`)*
+   - Click **⚡ Test Connection** → verify it succeeds → click **Save & Apply**.
 
 ### Web UI Files
 
