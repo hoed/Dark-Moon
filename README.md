@@ -164,8 +164,9 @@ DARKMOON_WEB_HOST=0.0.0.0 DARKMOON_WEB_PORT=8080 ./start-webui.sh
 - **Findings, Triage, Reports & Exports**
   - Filterable **Findings Explorer** with global search (`/` shortcut), raw evidence modal, and **Analyst Triage** (`open`, `in_progress`, `applied`, `risk_accepted`, `false_positive`) persisted to `darkmoon-settings/triage/` and `darkmoon-settings/treatments/`.
   - Rendered **Markdown Reports** viewer (`./reports/`) plus one-click **CSV**, **JSON**, and **Print / PDF** exports.
-- **LLM Settings & Docker Stack Controls**
+- **LLM Settings, n8n Webhook & Grafana / Docker Stack Controls**
   - Configure Cloud API (Anthropic, OpenRouter, OpenAI), Local/Custom (Ollama/llama.cpp), On-Prem Anthropic, or Azure directly in `.opencode.env` with **⚡ Test Connection** (checks live connectivity and model catalog availability) and container recreate.
+  - Configure outbound **n8n / Slack / Telegram Webhooks** (`POST /api/settings/integrations` + **Test Webhook**) and export real-time **Prometheus `/metrics`** + downloadable **Grafana Dashboard JSON** (`webui/grafana-dashboard.json`).
   - **Docker Stack (`DM` button)** for container health, **Start / Sync Containers** (`docker compose up -d`), per-container **Restart**, and **MCP Boot Log** inspection.
 
 ### LLM Configuration Notes
@@ -173,10 +174,45 @@ DARKMOON_WEB_HOST=0.0.0.0 DARKMOON_WEB_PORT=8080 ./start-webui.sh
 - **OpenRouter:** Model IDs must include the vendor prefix (e.g., `anthropic/claude-sonnet-4.6` or `anthropic/claude-opus-4.6`).
 - **Local Ollama:** Ollama must be installed on the host and listening on `0.0.0.0:11434` (`OLLAMA_HOST=0.0.0.0:11434`). Use your host LAN IP (e.g., `http://192.168.x.x:11434/v1`) instead of `localhost`/`127.0.0.1` so the `opencode` container can reach it.
 
+#### Cara Memasang & Menjalankan Local LLM (Ollama)
+
+Jika ingin tetap memakai Ollama di komputer ini, jalankan urutan berikut di terminal:
+
+1. **Install Ollama:**
+   ```bash
+   curl -fsSL https://ollama.com/install.sh | sh
+   ```
+
+2. **Agar bisa diakses dari dalam Docker, jalankan Ollama di `0.0.0.0:11434`:**
+   ```bash
+   sudo mkdir -p /etc/systemd/system/ollama.service.d
+   printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\n' | sudo tee /etc/systemd/system/ollama.service.d/override.conf
+   sudo systemctl daemon-reload && sudo systemctl restart ollama
+   ```
+
+3. **Download model yang muat di RAM 7.6 GB** *(mis. 3B atau 7B)*:
+   ```bash
+   ollama pull qwen2.5-coder:7b
+   ```
+   *(Jika terasa berat/lambat di RAM 7.6 GB, pakai versi lebih ringan: `ollama pull qwen2.5-coder:3b`.)*
+
+4. **Cek IP LAN komputer Anda:**
+   ```bash
+   hostname -I | awk '{print $1}'
+   ```
+
+5. **Isi di Web UI → LLM Settings → tab `Local / Custom`:**
+   - **Provider ID:** `ollama`
+   - **Display Name:** `Ollama (local)`
+   - **Base URL:** `http://<IP-DARI-LANGKAH-4>:11434/v1` *(contoh: `http://192.168.1.15:11434/v1`)*
+   - **Model Name:** `qwen2.5-coder:7b` *(harus sama persis dengan output `ollama list`)*
+   - Klik **⚡ Test Connection** → pastikan hijau → klik **Simpan & Terapkan**.
+
 ### Web UI Files
 
-- `webui/app.py` — FastAPI backend (REST + WebSocket APIs, PTY runner, diagnostics, triage, exports, and intelligence endpoints)
+- `webui/app.py` — FastAPI backend (REST + WebSocket APIs, PTY runner, diagnostics, triage, exports, webhooks, Prometheus `/metrics`, and intelligence endpoints)
 - `webui/templates/index.html` — Single-page obsidian Web Console UI
+- `webui/grafana-dashboard.json` — Ready-to-import Grafana security-posture dashboard template
 - `start-webui.sh` — Startup launcher script
 
 ---
