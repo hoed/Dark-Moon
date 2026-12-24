@@ -1114,6 +1114,11 @@ async def api_save_llm_settings(req: LlmSettingsRequest):
         api_key = req.openrouter_api_key.strip() or existing.get("OPENROUTER_API_KEY", "")
         if not req.openrouter_provider.strip() or not req.opencode_model.strip():
             raise HTTPException(status_code=400, detail="Provider and Model are required for cloud mode.")
+        if req.openrouter_provider.strip().lower() == "openrouter" and "/" not in req.opencode_model.strip():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Untuk OpenRouter, Model ID harus memakai prefix vendor (contoh: anthropic/{req.opencode_model.strip()}).",
+            )
         if not api_key:
             raise HTTPException(status_code=400, detail="API Key is required for cloud mode.")
         lines.extend([
