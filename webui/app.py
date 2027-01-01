@@ -945,6 +945,36 @@ async def api_campaigns():
     return {"campaigns": load_all_campaigns()}
 
 
+@app.delete("/api/campaigns/{campaign_id}")
+async def api_delete_campaign(campaign_id: str):
+    """Delete a stored campaign and its associated JSON records (vulnerabilities, infrastructure, triage, treatments)."""
+    if not _is_safe_id(campaign_id):
+        raise HTTPException(status_code=400, detail="Invalid campaign ID")
+    targets = [
+        DATA_DIR / "campaigns" / f"{campaign_id}.json",
+        DATA_DIR / "vulnerabilities" / f"{campaign_id}.json",
+        DATA_DIR / "infrastructure" / f"{campaign_id}.json",
+        DATA_DIR / "triage" / f"{campaign_id}.json",
+        DATA_DIR / "treatments" / f"{campaign_id}.json",
+    ]
+    removed: List[str] = []
+    errors: List[str] = []
+    found = False
+    for path in targets:
+        if path.exists():
+            found = True
+            try:
+                path.unlink()
+                removed.append(f"{path.parent.name}/{path.name}")
+            except OSError as exc:
+                errors.append(f"{path.parent.name}/{path.name}: {exc}")
+    if not found:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    if errors:
+        raise HTTPException(status_code=403, detail="Gagal menghapus sebagian file (cek permission folder): " + "; ".join(errors))
+    return {"deleted": True, "campaign_id": campaign_id, "removed_files": removed}
+
+
 @app.get("/api/findings")
 async def api_findings(
     campaign_id: Optional[str] = Query(default=None),
@@ -1054,6 +1084,43 @@ async def api_stop_scan(job_id: str):
         except ProcessLookupError:
             pass
     return {"scan": job.to_dict()}
+
+
+def _remove_scan_files(job: ScanJob) -> None:
+    for path in (job.meta_path(), job.log_path()):
+        try:
+            if path.exists():
+                path.unlink()
+        except OSError:
+            pass
+
+
+@app.delete("/api/scans/{job_id}")
+async def api_delete_scan(job_id: str):
+    """Delete a finished/failed/stopped scan run and its persisted log files."""
+    if not _is_safe_id(job_id):
+        raise HTTPException(status_code=400, detail="Invalid scan ID")
+    job = SCAN_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Scan job not found")
+    if job.status == "running":
+        raise HTTPException(status_code=400, detail="Hentikan scan yang sedang berjalan terlebih dahulu sebelum menghapus.")
+    _remove_scan_files(job)
+    SCAN_JOBS.pop(job_id, None)
+    return {"deleted": True, "id": job_id}
+
+
+@app.post("/api/scans/cleanup")
+async def api_cleanup_scans():
+    """Delete all failed, stopped, or interrupted scan runs and their persisted log files."""
+    removable = ("failed", "stopped", "interrupted")
+    removed_ids: List[str] = []
+    for jid, job in list(SCAN_JOBS.items()):
+        if job.status in removable:
+            _remove_scan_files(job)
+            SCAN_JOBS.pop(jid, None)
+            removed_ids.append(jid)
+    return {"deleted": len(removed_ids), "removed_ids": removed_ids}
 
 
 @app.websocket("/ws/scans/{job_id}")
