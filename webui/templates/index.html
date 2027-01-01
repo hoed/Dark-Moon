@@ -1435,6 +1435,7 @@
           <button @click="applyPreset('opencode_zen')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-zinc-200 hover:border-zinc-500">OpenCode Zen</button>
           <button @click="applyPreset('openai')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-zinc-200 hover:border-zinc-500">OpenAI</button>
           <button @click="applyPreset('local')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-zinc-200 hover:border-zinc-500">Local / Ollama</button>
+          <button @click="applyPreset('colab')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-amber-300 border-amber-500/35 hover:border-amber-400">Google Colab (GPU)</button>
         </div>
 
         <div class="dm-panel border rounded-2xl p-6 space-y-4">
@@ -1597,6 +1598,73 @@
               <button @click="saveIntegrations()" :disabled="savingInt"
                       class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-semibold">
                 <span x-text="savingInt ? 'Menyimpan...' : 'Simpan Webhook'"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Google Colab GPU LLM & MCP Integration -->
+        <div class="dm-panel border rounded-2xl p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-white">Google Colab GPU LLM &amp; MCP Bridge</h3>
+              <p class="text-xs text-zinc-400 mt-0.5">Jalankan Ollama di GPU Google Colab (T4/L4/A100) via Cloudflare Tunnel + kontrol lewat MCP (<code class="text-cyan-400">/colab-mcp</code>).</p>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+              <input type="checkbox" x-model="colabForm.mcp_enabled" class="rounded bg-zinc-900 border-zinc-700"/>
+              <span>Aktifkan Colab MCP</span>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div class="md:col-span-2">
+              <label class="block text-xs text-zinc-400 mb-1">Colab Tunnel URL (dari Cell 3 notebook)</label>
+              <input type="text" x-model="colabForm.tunnel_url" placeholder="https://xxxx.trycloudflare.com"
+                     class="w-full px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-xs text-white font-mono"/>
+            </div>
+            <div>
+              <label class="block text-xs text-zinc-400 mb-1">Model di Colab</label>
+              <input type="text" x-model="colabForm.model" placeholder="qwen3:8b"
+                     class="w-full px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-xs text-white font-mono"/>
+            </div>
+          </div>
+
+          <div x-show="colabStatus" x-cloak
+               class="p-3 rounded-xl border text-xs space-y-2"
+               :class="colabStatus?.ok ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200' : 'bg-[#e04856]/10 border-[#e04856]/35 text-rose-200'">
+            <p class="font-medium" x-text="colabStatus?.message"></p>
+            <div x-show="colabStatus?.models?.length" class="flex flex-wrap gap-1.5 pt-1">
+              <template x-for="m in (colabStatus?.models || [])" :key="m.name">
+                <button @click="colabForm.model = m.name; useColabForDarkmoon()"
+                        class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-mono text-white"
+                        x-text="m.name + (m.size_gb ? ' (' + m.size_gb + ' GB)' : '')"></button>
+              </template>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-[#23262f] flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <a href="/api/integrations/colab-notebook" download="darkmoon-colab-llm.ipynb"
+                 class="px-3 py-1.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs text-amber-200 font-medium">
+                ⬇ Download Colab .ipynb
+              </a>
+              <button @click="pullColabModel()" :disabled="pullingColab || !colabForm.tunnel_url.trim()"
+                      class="px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 disabled:opacity-40 text-xs text-zinc-200">
+                <span x-text="pullingColab ? 'Pulling...' : 'Pull Model di Colab'"></span>
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button @click="testColabStatus()" :disabled="testingColab"
+                      class="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white text-xs font-semibold">
+                <span x-text="testingColab ? 'Mengecek...' : '⚡ Test Colab'"></span>
+              </button>
+              <button @click="saveColabConfig()" :disabled="savingColab"
+                      class="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white text-xs font-semibold">
+                Simpan Colab
+              </button>
+              <button @click="useColabForDarkmoon()" :disabled="!colabForm.tunnel_url.trim()"
+                      class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-black text-xs font-semibold">
+                Pakai untuk DarkMoon
               </button>
             </div>
           </div>
@@ -1925,6 +1993,11 @@
         savingInt: false,
         testingWebhook: false,
         intForm: { webhook_enabled: false, webhook_url: '', webhook_secret: '', notify_on_complete: true, notify_on_fail: true },
+        colabForm: { tunnel_url: '', model: 'qwen3:8b', mcp_enabled: true },
+        colabStatus: null,
+        testingColab: false,
+        savingColab: false,
+        pullingColab: false,
         selectedAssetId: null,
         railSeverityFilter: 'all',
         selectedFinding: null,
@@ -2700,6 +2773,7 @@
 
         async loadLlmSettings() {
           this.loadIntegrations();
+          this.loadColabConfig();
           const res = await fetch('/api/settings/llm');
           if (!res.ok) return;
           const data = await res.json();
@@ -2724,6 +2798,13 @@
           else if (type === 'opencode_zen') { this.llmForm.mode = 'local'; this.llmForm.local_provider_id = 'opencode-zen'; this.llmForm.local_provider_name = 'OpenCode Zen'; this.llmForm.local_base_url = 'https://opencode.ai/zen/v1'; this.llmForm.local_model = 'deepseek-v4.1-flash-free'; }
           else if (type === 'openai') { this.llmForm.mode = 'cloud'; this.llmForm.openrouter_provider = 'openai'; this.llmForm.opencode_model = 'gpt-4.1'; }
           else if (type === 'local') { this.llmForm.mode = 'local'; this.llmForm.local_provider_id = 'ollama'; this.llmForm.local_provider_name = 'Ollama (local)'; this.llmForm.local_base_url = 'http://192.168.1.15:11434/v1'; this.llmForm.local_model = 'qwen2.5-coder:7b'; }
+          else if (type === 'colab') {
+            this.llmForm.mode = 'local';
+            this.llmForm.local_provider_id = 'colab-ollama';
+            this.llmForm.local_provider_name = 'Google Colab (Ollama GPU)';
+            this.llmForm.local_base_url = this.colabForm.tunnel_url ? (this.colabForm.tunnel_url.replace(/\/+$/, '') + '/v1') : 'https://xxxx.trycloudflare.com/v1';
+            this.llmForm.local_model = this.colabForm.model || 'qwen3:8b';
+          }
         },
 
         async saveLlmSettings() {
@@ -2781,6 +2862,68 @@
             this.showToast(data.ok ? ('Webhook OK: ' + data.message) : ('Webhook gagal: ' + data.message), data.ok ? 'success' : 'error');
           } catch (e) { this.showToast(e.message, 'error'); }
           finally { this.testingWebhook = false; }
+        },
+
+        async loadColabConfig() {
+          const res = await fetch('/api/colab/config');
+          if (!res.ok) return;
+          const d = await res.json();
+          this.colabForm.tunnel_url = d.tunnel_url || '';
+          this.colabForm.model = d.model || 'qwen3:8b';
+          this.colabForm.mcp_enabled = d.mcp_enabled !== false;
+        },
+
+        async saveColabConfig() {
+          this.savingColab = true;
+          try {
+            const res = await fetch('/api/colab/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(this.colabForm)
+            });
+            const d = await res.json();
+            if (!res.ok) throw new Error(d.detail || 'Gagal menyimpan Colab config');
+            this.colabForm.tunnel_url = d.tunnel_url || '';
+            this.showToast('Konfigurasi Google Colab tersimpan.');
+          } catch (e) { this.showToast(e.message, 'error'); }
+          finally { this.savingColab = false; }
+        },
+
+        async testColabStatus() {
+          this.testingColab = true;
+          this.colabStatus = null;
+          try {
+            const res = await fetch('/api/colab/status', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(this.colabForm)
+            });
+            this.colabStatus = await res.json();
+          } catch (e) {
+            this.colabStatus = { ok: false, message: e.message };
+          } finally { this.testingColab = false; }
+        },
+
+        async pullColabModel() {
+          if (!this.colabForm.model.trim()) return;
+          this.pullingColab = true;
+          try {
+            const res = await fetch('/api/colab/pull', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tunnel_url: this.colabForm.tunnel_url, model: this.colabForm.model })
+            });
+            const d = await res.json();
+            this.showToast(d.message, d.ok ? 'success' : 'error');
+            if (d.ok) await this.testColabStatus();
+          } catch (e) { this.showToast(e.message, 'error'); }
+          finally { this.pullingColab = false; }
+        },
+
+        async useColabForDarkmoon() {
+          await this.saveColabConfig();
+          this.applyPreset('colab');
+          await this.saveLlmSettings();
         },
 
         formatEvidence(f) {

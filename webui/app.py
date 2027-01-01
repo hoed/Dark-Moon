@@ -53,6 +53,7 @@ WEBUI_LOGS_DIR = WEBUI_DIR / "logs"
 CONF_AGENTS_DIR = ROOT_DIR / "conf" / "agents"
 ENV_FILE = ROOT_DIR / ".opencode.env"
 INTEGRATIONS_FILE = DATA_DIR / "webui-integrations.json"
+COLAB_FILE = DATA_DIR / "webui-colab.json"
 SCHEDULES_FILE = DATA_DIR / "webui-schedules.json"
 DARKMOON_SH = ROOT_DIR / "darkmoon.sh"
 
@@ -829,6 +830,17 @@ class ScheduleCreateRequest(BaseModel):
     extra_prompt: str = Field(default="", max_length=1000)
     interval_hours: int = Field(default=24, ge=1, le=720)
     enabled: bool = True
+
+
+class ColabConfigRequest(BaseModel):
+    tunnel_url: str = Field(default="", max_length=500)
+    model: str = Field(default="qwen3:8b", max_length=160)
+    mcp_enabled: bool = True
+
+
+class ColabPullRequest(BaseModel):
+    tunnel_url: str = Field(default="", max_length=500)
+    model: str = Field(..., min_length=1, max_length=160)
 
 
 class LlmSettingsRequest(BaseModel):
@@ -2328,3 +2340,248 @@ async def api_delete_schedule(schedule_id: str):
         raise HTTPException(status_code=404, detail="Schedule not found")
     _save_schedules(new_items)
     return {"deleted": True}
+
+
+# ---------------------------------------------------------------------------
+# Routes: Google Colab GPU LLM & MCP Integration (/colab-mcp)
+# ---------------------------------------------------------------------------
+
+def _colab_root_url(url: str) -> str:
+    u = _normalize_http_url(url)
+    if u.endswith("/v1"):
+        u = u[:-3]
+    return u.rstrip("/")
+
+
+def _load_colab_config() -> Dict[str, Any]:
+    default = {
+        "tunnel_url": "",
+        "model": "qwen3:8b",
+        "mcp_enabled": True,
+    }
+    raw = _read_json_safe(COLAB_FILE, default={})
+    if not isinstance(raw, dict):
+        return default
+    return {**default, **raw}
+
+
+def _save_colab_config(cfg: Dict[str, Any]) -> None:
+    COLAB_FILE.parent.mkdir(parents=True, exist_ok=True)
+    COLAB_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _probe_colab_sync(tunnel_url: str) -> Dict[str, Any]:
+    root = _colab_root_url(tunnel_url)
+    if not root:
+        return {"ok": False, "message": "Colab Tunnel URL masih kosong.", "models": [], "running": []}
+    t0 = time.monotonic()
+    try:
+        req = urllib.request.Request(f"{root}/api/tags", headers={"User-Agent": "DarkMoon-Colab-MCP/1.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            tags_data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        ms = int((time.monotonic() - t0) * 1000)
+        models = [
+            {
+                "name": m.get("name") or m.get("model"),
+                "size_gb": round((m.get("size") or 0) / (1024 ** 3), 2),
+                "family": (m.get("details") or {}).get("family", ""),
+                "params": (m.get("details") or {}).get("parameter_size", ""),
+            }
+            for m in (tags_data.get("models") or [])
+            if isinstance(m, dict)
+        ]
+        running = []
+        try:
+            ps_req = urllib.request.Request(f"{root}/api/ps", headers={"User-Agent": "DarkMoon-Colab-MCP/1.0"})
+            with urllib.request.urlopen(ps_req, timeout=5) as ps_resp:
+                ps_data = json.loads(ps_resp.read().decode("utf-8", errors="replace"))
+                running = [r.get("name") for r in (ps_data.get("models") or []) if isinstance(r, dict)]
+        except Exception:  # noqa: BLE001
+            pass
+        return {
+            "ok": True,
+            "latency_ms": ms,
+            "root_url": root,
+            "base_url": f"{root}/v1",
+            "models": models,
+            "running": running,
+            "message": f"Colab Ollama aktif ({ms} ms) — {len(models)} model tersedia.",
+        }
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "message": f"HTTP {exc.code}: {exc.reason}", "models": [], "running": []}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"Gagal terhubung ke Colab ({root}): {exc}", "models": [], "running": []}
+
+
+def _pull_colab_model_sync(tunnel_url: str, model_name: str) -> Dict[str, Any]:
+    root = _colab_root_url(tunnel_url)
+    if not root:
+        return {"ok": False, "message": "Colab Tunnel URL kosong."}
+    body = json.dumps({"name": model_name.strip(), "stream": False}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{root}/api/pull",
+        data=body,
+        headers={"Content-Type": "application/json", "User-Agent": "DarkMoon-Colab-MCP/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return {"ok": 200 <= resp.status < 300, "message": f"Model '{model_name}' berhasil di-pull di Colab.", "raw": raw[:300]}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"Gagal pull model di Colab: {exc}"}
+
+
+@app.get("/api/integrations/colab-notebook")
+async def api_colab_notebook_download():
+    nb_path = WEBUI_DIR / "colab_llm_server.ipynb"
+    if not nb_path.exists():
+        raise HTTPException(status_code=404, detail="Colab notebook template not found")
+    return PlainTextResponse(
+        nb_path.read_text(encoding="utf-8"),
+        media_type="application/x-ipynb+json",
+        headers={"Content-Disposition": 'attachment; filename="darkmoon-colab-llm.ipynb"'},
+    )
+
+
+@app.get("/api/colab/config")
+async def api_get_colab_config():
+    cfg = _load_colab_config()
+    root = _colab_root_url(str(cfg.get("tunnel_url") or ""))
+    return {
+        **cfg,
+        "base_url": f"{root}/v1" if root else "",
+        "mcp_endpoint": "/colab-mcp",
+    }
+
+
+@app.post("/api/colab/config")
+async def api_save_colab_config(req: ColabConfigRequest):
+    root = _colab_root_url(req.tunnel_url)
+    if req.tunnel_url.strip() and not (root.startswith("http://") or root.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Tunnel URL harus berupa URL http:// atau https:// yang valid.")
+    cfg = {
+        "tunnel_url": root,
+        "model": req.model.strip() or "qwen3:8b",
+        "mcp_enabled": bool(req.mcp_enabled),
+    }
+    _save_colab_config(cfg)
+    return {
+        "saved": True,
+        **cfg,
+        "base_url": f"{root}/v1" if root else "",
+        "mcp_endpoint": "/colab-mcp",
+    }
+
+
+@app.post("/api/colab/status")
+async def api_colab_status(req: ColabConfigRequest):
+    cfg = _load_colab_config()
+    url = req.tunnel_url.strip() or str(cfg.get("tunnel_url") or "")
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _probe_colab_sync, url)
+
+
+@app.post("/api/colab/pull")
+async def api_colab_pull(req: ColabPullRequest):
+    cfg = _load_colab_config()
+    url = req.tunnel_url.strip() or str(cfg.get("tunnel_url") or "")
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _pull_colab_model_sync, url, req.model)
+
+
+COLAB_MCP_TOOLS = [
+    {
+        "name": "colab_check_health",
+        "description": "Check Google Colab Ollama GPU server health, latency, loaded VRAM models, and available models.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tunnel_url": {"type": "string", "description": "Optional Colab tunnel URL override"}
+            },
+        },
+    },
+    {
+        "name": "colab_list_models",
+        "description": "List LLM models currently installed on the connected Google Colab Ollama instance.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "colab_pull_model",
+        "description": "Pull/download a model (e.g. qwen3:8b, qwen2.5-coder:14b) on the connected Google Colab Ollama GPU instance.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "description": "Model name/tag to pull on Colab"}
+            },
+            "required": ["model"],
+        },
+    },
+    {
+        "name": "colab_get_config",
+        "description": "Get current Google Colab tunnel URL, OpenAI-compatible base_url (/v1), and configured model.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+@app.post("/colab-mcp")
+async def colab_mcp_endpoint(request: Request):
+    """Streamable HTTP JSON-RPC 2.0 MCP Server for Google Colab Local LLM management."""
+    cfg = _load_colab_config()
+    if not cfg.get("mcp_enabled", True):
+        raise HTTPException(status_code=503, detail="Colab MCP integration is disabled in Settings.")
+
+    try:
+        body = await request.json()
+    except Exception:
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+
+    rpc_id = body.get("id")
+    method = str(body.get("method") or "")
+    params = body.get("params") or {}
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "darkmoon-colab-mcp", "version": "1.0.0"},
+            },
+        }
+    if method == "notifications/initialized":
+        return {"jsonrpc": "2.0", "id": rpc_id, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": COLAB_MCP_TOOLS}}
+    if method == "tools/call":
+        name = str(params.get("name") or "")
+        args = params.get("arguments") or {}
+        loop = asyncio.get_running_loop()
+
+        if name == "colab_get_config":
+            root = _colab_root_url(str(cfg.get("tunnel_url") or ""))
+            res_obj = {**cfg, "base_url": f"{root}/v1" if root else ""}
+        elif name in ("colab_check_health", "colab_list_models"):
+            url = str(args.get("tunnel_url") or cfg.get("tunnel_url") or "")
+            res_obj = await loop.run_in_executor(None, _probe_colab_sync, url)
+        elif name == "colab_pull_model":
+            model_name = str(args.get("model") or "").strip()
+            if not model_name:
+                return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32602, "message": "Missing 'model' argument"}}
+            url = str(cfg.get("tunnel_url") or "")
+            res_obj = await loop.run_in_executor(None, _pull_colab_model_sync, url, model_name)
+        else:
+            return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
+
+        return {
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {
+                "content": [{"type": "text", "text": json.dumps(res_obj, indent=2, ensure_ascii=False)}],
+                "isError": not bool(res_obj.get("ok", True)),
+            },
+        }
+
+    return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
