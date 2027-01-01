@@ -251,6 +251,22 @@ except Exception:
   # dispatch and safety rules. An explicit --agent given by the user still wins.
   AGENT_ARGS=(--agent pentest)
   for a in "$@"; do case "$a" in --agent|--agent=*) AGENT_ARGS=();; esac; done
-  exec "${EXEC_CMD[@]}" "${TTY_FLAGS[@]}" "$SERVICE" \
-    bash -lc 'app="$1"; shift; exec "$app" run "$@"' bash "$APP_BIN" "${AGENT_ARGS[@]}" "$@"
+
+  DM_PID_FILE="/tmp/darkmoon_run_$$.pid"
+  _cleanup_run() {
+    local code="${1:-$?}"
+    "${EXEC_CMD[@]}" ${NO_TTY_FLAGS[@]+"${NO_TTY_FLAGS[@]}"} "$SERVICE" bash -c \
+      "if [ -f '$DM_PID_FILE' ]; then p=\$(cat '$DM_PID_FILE' 2>/dev/null); [ -n \"\$p\" ] && kill -TERM \"\$p\" 2>/dev/null || true; rm -f '$DM_PID_FILE'; fi" >/dev/null 2>&1 || true
+    exit "$code"
+  }
+  trap '_cleanup_run 130' INT
+  trap '_cleanup_run 143' TERM
+
+  set +e
+  "${EXEC_CMD[@]}" "${TTY_FLAGS[@]}" "$SERVICE" \
+    bash -lc 'app="$1"; pf="$2"; shift 2; echo $$ > "$pf"; trap "rm -f \"$pf\"" EXIT; exec "$app" run "$@"' bash "$APP_BIN" "$DM_PID_FILE" "${AGENT_ARGS[@]}" "$@"
+  _rc=$?
+  set -e
+  trap - INT TERM
+  _cleanup_run "$_rc"
 fi

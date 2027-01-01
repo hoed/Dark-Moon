@@ -3,6 +3,8 @@ data/
 sessions/
 reports/
 workflows/
+webui/logs/
+*.log
 .opencode.env
 *.env
 # OS metadata. A drive-by PR (#37) once added two of these because nothing

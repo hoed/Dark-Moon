@@ -21,12 +21,14 @@ import os
 import pty
 import re
 import shlex
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
@@ -738,6 +740,7 @@ async def _run_scan_job(job: ScanJob, args: List[str]) -> None:
             stdin=slave_fd,
             stdout=slave_fd,
             stderr=slave_fd,
+            start_new_session=True,
             env={**os.environ, "TERM": "xterm-256color", "NO_COLOR": "1"},
         )
         os.close(slave_fd)
@@ -1172,6 +1175,19 @@ async def api_launch_scan(req: LaunchScanRequest):
     return {"scan": job.to_dict()}
 
 
+def _terminate_scan_process(job: ScanJob) -> None:
+    if job.process and job.process.returncode is None:
+        try:
+            os.killpg(job.process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except Exception:  # noqa: BLE001
+            try:
+                job.process.terminate()
+            except ProcessLookupError:
+                pass
+
+
 @app.post("/api/scans/{job_id}/stop")
 async def api_stop_scan(job_id: str):
     job = SCAN_JOBS.get(job_id)
@@ -1181,11 +1197,17 @@ async def api_stop_scan(job_id: str):
         job.status = "stopped"
         job.save_meta()
         job.publish("[webui] Stop requested by user...")
-        try:
-            job.process.terminate()
-        except ProcessLookupError:
-            pass
+        _terminate_scan_process(job)
     return {"scan": job.to_dict()}
+
+
+@app.on_event("shutdown")
+async def _shutdown_active_scans():
+    for job in list(SCAN_JOBS.values()):
+        if job.status == "running":
+            job.status = "stopped"
+            job.save_meta()
+            _terminate_scan_process(job)
 
 
 def _remove_scan_files(job: ScanJob) -> None:
@@ -1581,6 +1603,8 @@ def _probe_llm_sync(req: LlmSettingsRequest, existing_env: Dict[str, str]) -> Di
         elif provider == "openai":
             url = "https://api.openai.com/v1/models"
             headers["Authorization"] = f"Bearer {api_key}"
+        elif provider == "google":
+            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={urllib.parse.quote(api_key)}"
         else:
             return {"ok": True, "latency_ms": 0, "message": f"Provider '{provider}' siap disimpan (endpoint test khusus belum tersedia untuk provider ini)."}
     elif req.mode == "local":
@@ -1619,9 +1643,19 @@ def _probe_llm_sync(req: LlmSettingsRequest, existing_env: Dict[str, str]) -> Di
             suggestions: List[str] = []
             try:
                 parsed = json.loads(raw)
-                items = parsed.get("data") if isinstance(parsed, dict) else None
+                items = None
+                is_gemini = False
+                if isinstance(parsed, dict):
+                    if isinstance(parsed.get("data"), list):
+                        items = parsed.get("data")
+                    elif isinstance(parsed.get("models"), list):
+                        items = parsed.get("models")
+                        is_gemini = True
                 if isinstance(items, list) and model_to_check:
-                    ids = [str(x.get("id") or "") for x in items if isinstance(x, dict)]
+                    if is_gemini:
+                        ids = [str(x.get("name") or "").removeprefix("models/") for x in items if isinstance(x, dict)]
+                    else:
+                        ids = [str(x.get("id") or "") for x in items if isinstance(x, dict)]
                     model_found = model_to_check in ids
                     if not model_found:
                         needle = model_to_check.split("/")[-1].lower()

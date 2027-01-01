@@ -1431,6 +1431,7 @@
 
         <div class="flex flex-wrap gap-2">
           <button @click="applyPreset('anthropic')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-zinc-200 hover:border-zinc-500">Anthropic Claude Opus 4.6</button>
+          <button @click="applyPreset('gemini')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-sky-300 border-sky-500/35 hover:border-sky-400">Google Gemini</button>
           <button @click="applyPreset('openrouter')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-zinc-200 hover:border-zinc-500">OpenRouter</button>
           <button @click="applyPreset('opencode_zen')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-zinc-200 hover:border-zinc-500">OpenCode Zen</button>
           <button @click="applyPreset('openai')" class="px-3 py-1.5 rounded-full dm-panel border text-xs text-zinc-200 hover:border-zinc-500">OpenAI</button>
@@ -1449,7 +1450,7 @@
 
           <div x-show="llmForm.mode === 'cloud'" class="space-y-3">
             <div>
-              <label class="block text-xs text-zinc-400 mb-1">Provider (anthropic, openrouter, openai)</label>
+              <label class="block text-xs text-zinc-400 mb-1">Provider (anthropic, google, openrouter, openai)</label>
               <input type="text" x-model="llmForm.openrouter_provider" class="w-full px-3 py-2 rounded-xl bg-[#090a0d] border border-[#262934] text-sm text-white"/>
             </div>
             <div>
@@ -2794,6 +2795,7 @@
 
         applyPreset(type) {
           if (type === 'anthropic') { this.llmForm.mode = 'cloud'; this.llmForm.openrouter_provider = 'anthropic'; this.llmForm.opencode_model = 'claude-opus-4-6'; }
+          else if (type === 'gemini') { this.llmForm.mode = 'cloud'; this.llmForm.openrouter_provider = 'google'; this.llmForm.opencode_model = 'gemini-2.5-flash'; }
           else if (type === 'openrouter') { this.llmForm.mode = 'cloud'; this.llmForm.openrouter_provider = 'openrouter'; this.llmForm.opencode_model = 'anthropic/claude-sonnet-4-6'; }
           else if (type === 'opencode_zen') { this.llmForm.mode = 'local'; this.llmForm.local_provider_id = 'opencode-zen'; this.llmForm.local_provider_name = 'OpenCode Zen'; this.llmForm.local_base_url = 'https://opencode.ai/zen/v1'; this.llmForm.local_model = 'deepseek-v4.1-flash-free'; }
           else if (type === 'openai') { this.llmForm.mode = 'cloud'; this.llmForm.openrouter_provider = 'openai'; this.llmForm.opencode_model = 'gpt-4.1'; }
