@@ -985,11 +985,27 @@ async def api_delete_campaign(campaign_id: str):
     for path in targets:
         if path.exists():
             found = True
+            rel = f"{path.parent.name}/{path.name}"
             try:
                 path.unlink()
-                removed.append(f"{path.parent.name}/{path.name}")
+                removed.append(rel)
+            except PermissionError:
+                # Files created inside Docker are owned by nobody:nogroup; fall back to docker exec rm
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        "docker", "exec", "opencode", "rm", "-f", f"/root/.local/share/opencode/{rel}",
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT,
+                    )
+                    await asyncio.wait_for(proc.communicate(), timeout=10)
+                    if not path.exists():
+                        removed.append(rel)
+                    else:
+                        errors.append(f"{rel}: permission denied (host & container)")
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"{rel}: {exc}")
             except OSError as exc:
-                errors.append(f"{path.parent.name}/{path.name}: {exc}")
+                errors.append(f"{rel}: {exc}")
     if not found:
         raise HTTPException(status_code=404, detail="Campaign not found")
     if errors:
@@ -1115,6 +1131,47 @@ def _remove_scan_files(job: ScanJob) -> None:
                 path.unlink()
         except OSError:
             pass
+
+
+@app.post("/api/scans/{job_id}/resume")
+async def api_resume_scan(job_id: str):
+    """Resume a failed, stopped, or interrupted scan run (uses saved session_id when available)."""
+    if not _is_safe_id(job_id):
+        raise HTTPException(status_code=400, detail="Invalid scan ID")
+    old = SCAN_JOBS.get(job_id)
+    if not old:
+        raise HTTPException(status_code=404, detail="Scan job not found")
+    if old.status == "running":
+        raise HTTPException(status_code=400, detail="Scan ini masih sedang berjalan.")
+    if not DARKMOON_SH.exists():
+        raise HTTPException(status_code=500, detail="darkmoon.sh not found in workspace")
+
+    target = old.target.strip()
+    prompt = old.prompt.strip() or (target if target.lower().startswith("target:") else f"TARGET: {target}")
+    agent = old.agent.strip() or "pentest"
+    model_override = old.model.strip()
+
+    args = [str(DARKMOON_SH), prompt]
+    if agent != "pentest" and _is_safe_id(agent):
+        args.extend(["--agent", agent])
+    if model_override and not any(c in model_override for c in (" ", ";", "&", "|", "`", "$", "\n")):
+        args.extend(["-m", model_override])
+    if old.session_id and _is_safe_id(old.session_id):
+        args.extend(["-s", old.session_id])
+
+    new_id = f"scan_{uuid.uuid4().hex[:10]}"
+    job = ScanJob(
+        id=new_id,
+        target=target,
+        prompt=prompt,
+        agent=agent,
+        model=model_override,
+        session_id=old.session_id,
+    )
+    job.save_meta()
+    SCAN_JOBS[new_id] = job
+    asyncio.create_task(_run_scan_job(job, args))
+    return {"scan": job.to_dict(), "resumed_from": job_id}
 
 
 @app.delete("/api/scans/{job_id}")
