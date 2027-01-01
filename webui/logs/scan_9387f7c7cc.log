@@ -1,7 +1,0 @@
-[webui] Starting: /home/hoed/darkmoon/darkmoon.sh 'TARGET: https://dpchpimalang.com'
-[webui] Running container preflight & booting OpenCode (local models may take extra time on first prompt)...
-
-> pentest · qwen2.5-coder:7b
-
-[webui] Stop requested by user...
-[webui] Process exited with code 0 (status: stopped)
