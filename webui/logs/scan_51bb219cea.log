@@ -1,0 +1,83 @@
+[webui] Starting: /home/hoed/darkmoon/darkmoon.sh 'TARGET: https://dpchpimalang.com'
+[webui] Running container preflight & booting OpenCode (local models may take extra time on first prompt)...
+
+> pentest · nvidia/nemotron-3.5-super-vl:free
+
+I'll begin the assessment campaign. First, the mandatory session initialization step.
+
+⚙ darkmoon_get_session {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l"}
+⚙ darkmoon_dashboard_init_campaign {"session_id":"abf71b35","target_host":"URL_001","target_ip":"URL_001","project_name":"Darkmoon Assessment","methodology":"ISO 27001 / NIST SP 800-115 / MITRE ATT&CK","campaign_kind":"short","__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l"}
+
+**Monitoring command:**
+```
+./darkmoon.sh --log abf71b35
+```
+Campaign initialized: `camp_20270101_e0fa5cb3` (project `proj_2c5f14`, target `tgt_6f15ce`). Mode: Quick Pentest (blackbox). Noise: low. Severity cap: critical.
+Now beginning environmental discovery and stack identification against `URL_001`. Starting with passive HTTP probing and port discovery in parallel.
+
+⚙ darkmoon_execute_command {"command":"timeout 60 bash -c 'echo \"=== CURL HEADERS HTTP ===\"; /opt/darkmoon/curl/bin/curl --max-time 10 -sS -D - \"http://URL_001/\" 2>&1 | head -40; echo \"=== CURL HEADERS HTTPS ===\"; /opt/darkmoon/curl/bin/curl --max-time 10 -sS -D - \"https://URL_001/\" 2>&1 | head -40'","timeout":120,"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l"}
+⚙ darkmoon_execute_command {"command":"timeout 60 bash -c 'echo \"=== NAABU PORT DISCOVERY ===\"; naabu -host URL_001 -p 21,22,25,53,80,110,143,443,445,993,995,8080,8443,10000 -timeout 1500 -retries 1 -silent 2>&1 | head -40'","timeout":120,"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l"}
+⚙ darkmoon_execute_command {"command":"timeout 60 bash -c 'echo \"=== HTTPX PROBE ===\"; httpx -u \"http://URL_001\" -status-code -title -tech-detect -content-length -server -timeout 10 -retries 1 2>&1 | head -50; echo \"=== HTTPS PROBE ===\"; httpx -u \"https://URL_001\" -status-code -title -tech-detect -content-length -server -timeout 10 -retries 1 2>&1 | head -50'","timeout":120,"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l"}
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 90 bash -c 'echo \"=== WHATWEB FINGERPRINT ===\"; whatweb --no-color \"http://DOMAIN_001/\" 2>&1 | head -40; echo \"=== WHATWEB HTTPS ===\"; whatweb --no-color \"https://DOMAIN_001/\" 2>&1 | head -40'","timeout":120}
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 60 bash -c 'echo \"=== NAABU DOMAIN ===\"; naabu -host DOMAIN_001 -p 80,443,8080,8443 -timeout 1500 -retries 1 -silent 2>&1 | head -20; echo \"=== DIG ===\"; dig +short DOMAIN_001 A 2>&1 | head -10; nslookup DOMAIN_001 2>&1 | head -10'","timeout":120}
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 60 bash -c 'echo \"=== CURL HTTP ===\"; curl --max-time 10 -sS -D - \"http://DOMAIN_001/\" 2>&1 | head -60; echo \"=== CURL HTTPS ===\"; curl --max-time 10 -sS -D - \"https://DOMAIN_001/\" 2>&1 | head -60'","timeout":120}
+⚙ darkmoon_dashboard_push_infra_node {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","campaign_id":"camp_20270101_e0fa5cb3","host":"DOMAIN_001","label":"DOMAIN_001 (IP_PUBLIC_011)","node_type":"host","technology":"Vercel Edge Platform","risk_level":"none"}
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 90 bash -c 'echo \"=== KATANA CRAWL ===\"; katana -u \"https://DOMAIN_001/\" -silent -timeout 10 -retries 1 -js-crawl 2>&1 | head -80'","timeout":120}
+
+Excellent — real signals now. The target resolves to `IP_PUBLIC_011` with ports 80/443 open. Key findings:
+- **HTTP → 308 redirect to HTTPS** (HSTS enforced)
+- **Server: Vercel** (edge/CDN platform)
+- **X-Powered-By: Next.js, Payload** (React framework + headless CMS)
+- HSTS header present
+This is a **Web Application Plane** (Next.js + Payload CMS on Vercel). Let me push infrastructure nodes and continue endpoint discovery.
+
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 60 bash -c 'echo \"=== ROBOTS ===\"; curl --max-time 10 -sS -D - \"https://DOMAIN_001/robots.txt\" 2>&1 | head -30; echo \"=== SITEMAP ===\"; curl --max-time 10 -sS -D - \"https://DOMAIN_001/sitemap.xml\" 2>&1 | head -30'","timeout":120}
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 60 bash -c 'echo \"=== SITEMAP URLS ===\"; curl --max-time 10 -sS \"https://DOMAIN_001/sitemap.xml\" 2>&1 | grep -oP \"<loc>\\K[^<]+\" | sort -u | head -100'","timeout":90}
+⚙ darkmoon_dashboard_push_infra_node {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","campaign_id":"camp_20270101_e0fa5cb3","host":"DOMAIN_001","label":"HTTPS service on DOMAIN_001:443","node_type":"service","parent_node_id":"node_a00381","port":443,"risk_level":"none","technology":"Vercel Edge (HTTPS)","version":"HTTP/2"}
+
+robots.txt is permissive (`Allow: /`) and sitemap.xml is 36KB. Let me extract all sitemap URLs and retry katana without the unsupported flag.
+
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 90 bash -c 'echo \"=== KATANA CRAWL ===\"; katana -u \"https://DOMAIN_001/\" -silent -timeout 10 -js-crawl 2>&1 | head -100'","timeout":120}
+
+Discovery reveals ~163 sitemap URLs and ~200 katana-discovered URLs. Actual URLs are tokenized by the privacy vault, but I have the stack: **Next.js + Payload CMS on Vercel**. Let me probe key Payload CMS / Next.js administrative and API endpoints, and check CORS.
+
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 90 bash -c 'for p in /admin /api /api/users /api/posts /graphql /api/graphql /_next /api/auth /_payload /api/_payload; do echo \"=== $p ===\"; curl --max-time 8 -sS -D - \"https://DOMAIN_001$p\" 2>&1 | head -8; echo; done'","timeout":120}
+
+Major discoveries. Decoding the tokenized paths:
+| Path | Status | Meaning |
+|------|--------|---------|
+| `/admin` | **200** | Payload admin panel returns HTML |
+| `/api/users` | **403** | Protected, CORS preflight present |
+| `/api/posts` | **200** | **Public JSON API** returns content |
+| `/api/graphql` | **405** | GraphQL endpoint exists (POST only) |
+| `x-apollo-tracing` in CORS headers | — | Apollo GraphQL in use |
+The `access-control-allow-origin: *` on static assets and CORS headers with `Authorization` in allowed-headers are notable. Let me probe the admin panel body, the public API response, and CORS credentials behavior.
+
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 60 bash -c 'echo \"=== CORS PREFLIGHT WITH CREDENTIALS ===\"; curl --max-time 10 -sS -D - -X OPTIONS \"https://DOMAIN_001/api/posts\" -H \"Origin: https://evil.example.com\" -H \"Access-Control-Request-Method: GET\" -H \"Access-Control-Request-Headers: Authorization, Content-Type\" 2>&1 | grep -iE \"access-control\" ; echo; echo \"=== CORS SIMPLE REQUEST ===\"; curl --max-time 10 -sS -D - \"https://DOMAIN_001/api/posts\" -H \"Origin: https://evil.example.com\" 2>&1 | grep -iE \"access-control\"'","timeout":90}
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 60 bash -c 'echo \"=== GRAPHQL INTROSPECTION POST ===\"; curl --max-time 10 -sS -D - -X POST \"https://DOMAIN_001/api/graphql\" -H \"Content-Type: application/json\" -d \"{\\\"query\\\":\\\"{__schema{queryType{name} mutationType{name} types{name}}}\\\"}\" 2>&1 | head -40'","timeout":90}
+⚙ darkmoon_execute_command {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","command":"timeout 60 bash -c 'echo \"=== ADMIN BODY ===\"; curl --max-time 10 -sS \"https://DOMAIN_001/admin\" 2>&1 | grep -ioE \"login|signin|auth|dashboard|payload|admin|password|email|redirect|unauthorized|401|403\" | sort | uniq -c | head -20; echo; echo \"=== API POSTS BODY (first 800 chars) ===\"; curl --max-time 10 -sS \"https://DOMAIN_001/api/posts\" 2>&1 | head -c 800; echo'","timeout":90}
+⚙ darkmoon_dashboard_push_infra_node {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","campaign_id":"camp_20270101_e0fa5cb3","host":"DOMAIN_001","label":"Next.js frontend application","node_type":"application","parent_node_id":"node_108be4","port":443,"risk_level":"none","technology":"Next.js (React)"}
+⚙ darkmoon_dashboard_push_infra_node {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","campaign_id":"camp_20270101_e0fa5cb3","host":"DOMAIN_001","label":"Payload CMS headless CMS","node_type":"application","parent_node_id":"node_108be4","port":443,"risk_level":"none","technology":"Payload CMS"}
+⚙ darkmoon_dashboard_push_infra_node {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","campaign_id":"camp_20270101_e0fa5cb3","host":"DOMAIN_001","label":"GraphQL endpoint /api/graphql","node_type":"endpoint","parent_node_id":"node_108be4","port":443,"risk_level":"info","technology":"Apollo GraphQL (Payload)"}
+⚙ darkmoon_dashboard_push_infra_node {"__darkmoon_session":"ses_d2f7eee98ffeOwlibgpKVzZY3l","campaign_id":"camp_20270101_e0fa5cb3","host":"DOMAIN_001","label":"Payload admin panel /admin","node_type":"endpoint","parent_node_id":"node_108be4","port":443,"risk_level":"none","technology":"Payload CMS Admin"}
+
+Key results:
+- **/admin** = Payload login page (contains Login/Password/Email/Dashboard/Unauthorized) — requires auth, not openly accessible
+- **/api/posts** = valid Payload paginated JSON (`totalDocs: 0`) — publicly readable REST API
+- **GraphQL introspection BLOCKED** — defensive control in place (`__schema` not allowed)
+- **CORS**: `access-control-allow-origin: *` only on static assets (robots.txt/sitemap), NOT on API endpoints (no ACAO on /api/posts responses)
+Let me push infrastructure nodes and dispatch the relevant sub-agents. Confirmed signals: **GraphQL endpoint** (`/api/graphql`), **Node.js stack** (Next.js + Payload CMS), and **headless-browser** is mandatory for all web agents.
+
+• Node.js / Next.js + Payload CMS assessment Nodejs Agent
+• GraphQL endpoint assessment on /api/graphql Graphql Agent
+
+All infra nodes pushed. Now dispatching sub-agents per the signal matrix:
+- **graphql** — confirmed (`/api/graphql` responds, introspection blocked)
+- **nodejs** — confirmed (Next.js + Payload CMS, both Node.js)
+These have no interdependency, so dispatching in parallel. `headless-browser` will follow after `nodejs` (mandatory, nodejs-before-headless rule).
+
+✓ GraphQL endpoint assessment on /api/graphql Graphql Agent
+✗ Node.js / Next.js + Payload CMS assessment failed Nodejs Agent
+Error: Subagent failed (task_id: ses_d2f7d099cffeUzS0vmZGg5sDk0): Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit
+Error: Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day: https://openrouter.ai/settings/credits?utm_source=api&utm_campaign=free_daily_limit
+[webui] Process exited with code 1 (status: failed)

@@ -1,0 +1,12 @@
+{
+  "id": "scan_51bb219cea",
+  "target": "https://dpchpimalang.com",
+  "prompt": "TARGET: https://dpchpimalang.com",
+  "agent": "pentest",
+  "model": "",
+  "status": "failed",
+  "started_at": "2027-01-01T09:07:24.274032+00:00",
+  "ended_at": "2027-01-01T09:18:21.190422+00:00",
+  "return_code": 1,
+  "session_id": "ses_d2f7eee98ffeOwlibgpKVzZY3l"
+}

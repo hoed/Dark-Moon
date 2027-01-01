@@ -47,6 +47,15 @@ COPY conf/tui/logo.ts \
 
 ENV OPENCODE_VERSION=opencode-darkmoon-1.19.6
 
+# Skip background npm install for the custom DarkMoon plugin version string
+# (opencode-darkmoon-1.19.6 does not exist on npm and otherwise stalls startup by ~22s).
+RUN python3 -c '\
+import pathlib, re; \
+root = pathlib.Path("packages/opencode/src"); \
+hits = 0; \
+[ (p.write_text(re.sub(r"@opencode-ai/plugin@\$\{[^}]+\}", "@opencode-ai/plugin@latest", t), encoding="utf-8"), print("Patched plugin version ref in", p)) for p in root.rglob("*.ts") for t in [p.read_text(encoding="utf-8", errors="replace")] if "background dependency install failed" in t and "@opencode-ai/plugin@$" in t ]; \
+print("Plugin install patch check complete")'
+
 # opencode 1.19 keeps two hard-coded copies of the stock wordmark outside the logo module:
 # the non-TTY banner in cli/ui.ts and the session exit epilogue in tui/util/presentation.ts.
 # Point both at the logo module; the grep guards fail the build if upstream rewrites them.
