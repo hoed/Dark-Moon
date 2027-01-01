@@ -1321,6 +1321,26 @@ async def api_docker_up():
         return {"ok": False, "output": str(exc), "docker": check_docker_status()}
 
 
+@app.post("/api/docker/down")
+async def api_docker_down():
+    """Stop and remove DarkMoon containers & network without deleting mounted data or stopping Docker daemon."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "compose", "down",
+            cwd=str(ROOT_DIR),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
+        return {
+            "ok": proc.returncode == 0,
+            "output": out.decode("utf-8", errors="replace").strip(),
+            "docker": check_docker_status(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "output": str(exc), "docker": check_docker_status()}
+
+
 @app.post("/api/docker/restart/{container}")
 async def api_docker_restart(container: str):
     if container not in ("opencode", "darkmoon"):

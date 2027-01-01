@@ -1662,14 +1662,20 @@
           <pre class="font-mono text-[10px] text-zinc-300 whitespace-pre-wrap" x-text="mcpBootLog"></pre>
         </div>
       </div>
-      <div class="flex justify-between items-center gap-2">
+      <div class="flex flex-wrap justify-between items-center gap-2">
         <button @click="loadMcpBootLog()" class="px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 text-xs text-zinc-300">
           MCP Boot Log
         </button>
-        <button @click="startDockerStack()" :disabled="dockerBusy"
-                class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-semibold">
-          <span x-text="dockerBusy ? 'Starting...' : 'Start / Sync Containers'"></span>
-        </button>
+        <div class="flex items-center gap-2">
+          <button @click="stopDockerStack()" :disabled="dockerBusy"
+                  class="px-3.5 py-2 rounded-full bg-[#e04856]/20 hover:bg-[#e04856]/30 border border-[#e04856]/40 disabled:opacity-50 text-[#ff7b86] text-xs font-semibold">
+            <span x-text="dockerBusy ? 'Working...' : 'Stop Containers'"></span>
+          </button>
+          <button @click="startDockerStack()" :disabled="dockerBusy"
+                  class="px-4 py-2 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-50 text-black text-xs font-semibold">
+            <span x-text="dockerBusy ? 'Starting...' : 'Start / Sync'"></span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -2385,6 +2391,17 @@
             const res = await fetch('/api/docker/up', { method: 'POST' });
             const data = await res.json();
             this.showToast(data.ok ? 'Docker stack aktif.' : ('Docker error: ' + data.output), data.ok ? 'success' : 'error');
+            await this.refreshStatus();
+          } finally { this.dockerBusy = false; }
+        },
+
+        async stopDockerStack() {
+          if (!confirm('Hentikan container DarkMoon (opencode & darkmoon)? Data scan & settings tetap aman.')) return;
+          this.dockerBusy = true;
+          try {
+            const res = await fetch('/api/docker/down', { method: 'POST' });
+            const data = await res.json();
+            this.showToast(data.ok ? 'Container DarkMoon dihentikan.' : ('Gagal stop: ' + data.output), data.ok ? 'success' : 'error');
             await this.refreshStatus();
           } finally { this.dockerBusy = false; }
         },
