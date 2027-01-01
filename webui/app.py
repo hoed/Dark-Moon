@@ -49,7 +49,7 @@ ROOT_DIR = WEBUI_DIR.parent
 MCP_DIR = ROOT_DIR / "mcp"
 DATA_DIR = Path(os.environ.get("DARKMOON_DATA_DIR", str(ROOT_DIR / "darkmoon-settings")))
 REPORTS_DIR = Path(os.environ.get("DARKMOON_REPORTS_DIR", str(ROOT_DIR / "reports")))
-WEBUI_LOGS_DIR = ROOT_DIR / "sessions" / "webui-logs"
+WEBUI_LOGS_DIR = WEBUI_DIR / "logs"
 CONF_AGENTS_DIR = ROOT_DIR / "conf" / "agents"
 ENV_FILE = ROOT_DIR / ".opencode.env"
 INTEGRATIONS_FILE = DATA_DIR / "webui-integrations.json"
@@ -727,6 +727,7 @@ async def _run_scan_job(job: ScanJob, args: List[str]) -> None:
     slave_fd: Optional[int] = None
     try:
         job.publish(f"[webui] Starting: {' '.join(shlex.quote(a) for a in args)}")
+        job.publish("[webui] Running container preflight & booting OpenCode (local models may take extra time on first prompt)...")
         # Use a PTY so docker compose / opencode flushes output line-by-line immediately
         master_fd, slave_fd = pty.openpty()
         proc = await asyncio.create_subprocess_exec(

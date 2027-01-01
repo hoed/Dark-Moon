@@ -31,6 +31,19 @@ else
 fi
 
 # ------------------------------------------------------------
+# Fast exec helper: prefer direct `docker exec` on the running
+# container (skips Compose YAML parsing overhead on each gate).
+# Falls back to `docker compose exec` when container name differs.
+# ------------------------------------------------------------
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$SERVICE"; then
+  EXEC_CMD=(docker exec)
+  NO_TTY_FLAGS=()
+else
+  EXEC_CMD=("${DC[@]}" exec)
+  NO_TTY_FLAGS=(-T)
+fi
+
+# ------------------------------------------------------------
 # --log mode
 # ------------------------------------------------------------
 if [[ "${1:-}" == "--log" ]]; then
@@ -41,7 +54,7 @@ if [[ "${1:-}" == "--log" ]]; then
 
   SESSION_ID="$2"
 
-  exec "${DC[@]}" exec "${TTY_FLAGS[@]}" "$SERVICE" \
+  exec "${EXEC_CMD[@]}" "${TTY_FLAGS[@]}" "$SERVICE" \
     bash -lc 'exec "$1" "$2"' bash "darkmoon-cli" "$SESSION_ID"
 fi
 
@@ -54,7 +67,7 @@ fi
 # ------------------------------------------------------------
 preflight_provider_check() {
   local res
-  res="$("${DC[@]}" exec -T "$SERVICE" bash -c '
+  res="$("${EXEC_CMD[@]}" ${NO_TTY_FLAGS[@]+"${NO_TTY_FLAGS[@]}"} "$SERVICE" bash -c '
     url="${ANTHROPIC_BASE_URL:-}"; mode="Anthropic (install.sh option 3)"
     if [ -z "$url" ]; then url="${OPENCODE_LOCAL_BASE_URL:-}"; mode="Local (install.sh option 2)"; fi
     [ -z "$url" ] && exit 0                         # cloud provider or none -> nothing to probe
@@ -106,7 +119,7 @@ preflight_provider_check
 mcp_ready_gate() {
   local out rc=0 envs=()
   [ -n "${DARKMOON_MCP_READY_TIMEOUT:-}" ] && envs=(-e "DARKMOON_MCP_READY_TIMEOUT=${DARKMOON_MCP_READY_TIMEOUT}")
-  out="$("${DC[@]}" exec -T ${envs[@]+"${envs[@]}"} "$SERVICE" bash -c \
+  out="$("${EXEC_CMD[@]}" ${NO_TTY_FLAGS[@]+"${NO_TTY_FLAGS[@]}"} ${envs[@]+"${envs[@]}"} "$SERVICE" bash -c \
     'cd /opt/darkmoon/mcp/server && exec .venv/bin/python -c "import sys; from src.mcp_readiness import main; sys.exit(main())"' \
     2>/dev/null)" || rc=$?
   case "$rc" in
@@ -151,7 +164,7 @@ esac
 privacy_plugin_gate() {
   local why rc=0 pure=0 a
   for a in "$@"; do case "$a" in --pure|--pure=true|--pure=1) pure=1;; esac; done
-  why="$("${DC[@]}" exec -T -e "DM_LAUNCH_PURE=${pure}" "$SERVICE" bash -c '
+  why="$("${EXEC_CMD[@]}" ${NO_TTY_FLAGS[@]+"${NO_TTY_FLAGS[@]}"} -e "DM_LAUNCH_PURE=${pure}" "$SERVICE" bash -c '
     off() { case "$(printf %s "$1" | tr "[:upper:]" "[:lower:]")" in 0|false|no|off) return 0;; esac; return 1; }
     off "${DARKMOON_PRIVACY:-1}" && exit 0
     off "${DARKMOON_PROMPT_TOKENIZE:-1}" && exit 0
@@ -186,7 +199,7 @@ esac
 # ------------------------------------------------------------
 if [[ $# -eq 0 ]]; then
   # Mode interactif → TUI
-  exec "${DC[@]}" exec "${TTY_FLAGS[@]}" "$SERVICE" \
+  exec "${EXEC_CMD[@]}" "${TTY_FLAGS[@]}" "$SERVICE" \
     bash -lc 'exec "$1"' bash "$APP_BIN"
 elif [[ "${1:0:1}" == "-" ]]; then
   # Le 1er argument est un flag (court ou long : -s, -c, -m,
@@ -197,7 +210,7 @@ elif [[ "${1:0:1}" == "-" ]]; then
   # échouerait avec "You must provide a message or a command".
   # Pour relancer une session en mode one-shot, mettre le message
   # en 1er : ./darkmoon.sh "mon prompt" -s <session_id>
-  exec "${DC[@]}" exec "${TTY_FLAGS[@]}" "$SERVICE" \
+  exec "${EXEC_CMD[@]}" "${TTY_FLAGS[@]}" "$SERVICE" \
     bash -lc 'app="$1"; shift; exec "$app" "$@"' bash "$APP_BIN" "$@"
 else
   # Arguments positionnels = prompt one-shot. opencode exige la
@@ -209,7 +222,7 @@ else
   # by apply-settings.sh. opencode refuses it with "OpenCode's free tier can only
   # be used from within OpenCode", which reads as a cryptic failure. Detect that
   # model up front and say what to configure instead.
-  _dm_model="$("${DC[@]}" exec -T "$SERVICE" python3 -c 'import json,os
+  _dm_model="$("${EXEC_CMD[@]}" ${NO_TTY_FLAGS[@]+"${NO_TTY_FLAGS[@]}"} "$SERVICE" python3 -c 'import json,os
 p="/root/.config/opencode/opencode.json"
 if not os.path.exists(p): p=os.path.expanduser("~/.config/opencode/opencode.json")
 try:
@@ -238,6 +251,6 @@ except Exception:
   # dispatch and safety rules. An explicit --agent given by the user still wins.
   AGENT_ARGS=(--agent pentest)
   for a in "$@"; do case "$a" in --agent|--agent=*) AGENT_ARGS=();; esac; done
-  exec "${DC[@]}" exec "${TTY_FLAGS[@]}" "$SERVICE" \
+  exec "${EXEC_CMD[@]}" "${TTY_FLAGS[@]}" "$SERVICE" \
     bash -lc 'app="$1"; shift; exec "$app" run "$@"' bash "$APP_BIN" "${AGENT_ARGS[@]}" "$@"
 fi

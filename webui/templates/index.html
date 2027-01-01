@@ -2472,7 +2472,11 @@
 
         connectMcpLog() {
           const sid = (this.mcpSessionInput || this.activeJob?.session_id || '').trim();
-          if (!sid) { this.showToast('Masukkan session_id terlebih dahulu.', 'error'); return; }
+          if (!sid) { this.showToast('Masukkan session_id (ses_...) terlebih dahulu.', 'error'); return; }
+          if (sid.startsWith('scan_')) {
+            this.showToast('ID "scan_..." adalah ID job Web UI, bukan session MCP. Klik run di kiri untuk stdout, atau pilih ID "ses_..." di Saved OpenCode Sessions.', 'error');
+            return;
+          }
           this.terminalLines = [`[webui] Streaming MCP logs for ${sid}...`];
           if (this.ws) { try { this.ws.close(); } catch (_) {} }
           const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
