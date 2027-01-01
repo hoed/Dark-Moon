@@ -356,6 +356,7 @@ def load_all_campaigns() -> List[Dict[str, Any]]:
             **c,
             "name": resolved_name,
             "target": resolved_target,
+            "root_session_id": str(c.get("root_session_id") or c.get("opencode_session_id") or "").strip(),
             "created_at": c.get("created_at") or c.get("started_at") or resolved_date,
             "finding_count": len(vulns),
             "severity_counts": counts,
@@ -969,13 +970,14 @@ async def api_campaigns():
 
 @app.delete("/api/campaigns/{campaign_id}")
 async def api_delete_campaign(campaign_id: str):
-    """Delete a stored campaign and its associated JSON records (vulnerabilities, infrastructure, triage, treatments)."""
+    """Delete a stored campaign and its associated JSON records (vulnerabilities, infrastructure, triage, treatments, coverage_signals)."""
     if not _is_safe_id(campaign_id):
         raise HTTPException(status_code=400, detail="Invalid campaign ID")
     targets = [
         DATA_DIR / "campaigns" / f"{campaign_id}.json",
         DATA_DIR / "vulnerabilities" / f"{campaign_id}.json",
         DATA_DIR / "infrastructure" / f"{campaign_id}.json",
+        DATA_DIR / "coverage_signals" / f"{campaign_id}.json",
         DATA_DIR / "triage" / f"{campaign_id}.json",
         DATA_DIR / "treatments" / f"{campaign_id}.json",
     ]
@@ -990,14 +992,24 @@ async def api_delete_campaign(campaign_id: str):
                 path.unlink()
                 removed.append(rel)
             except PermissionError:
-                # Files created inside Docker are owned by nobody:nogroup; fall back to docker exec rm
+                # Files created inside Docker are owned by root/nobody; fall back to container rm
                 try:
                     proc = await asyncio.create_subprocess_exec(
-                        "docker", "exec", "opencode", "rm", "-f", f"/root/.local/share/opencode/{rel}",
+                        "docker", "exec", "-u", "0", "opencode", "rm", "-f", f"/root/.local/share/opencode/{rel}",
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.STDOUT,
                     )
                     await asyncio.wait_for(proc.communicate(), timeout=10)
+                    if path.exists():
+                        # If opencode container is stopped, use an ephemeral container on the data dir
+                        proc2 = await asyncio.create_subprocess_exec(
+                            "docker", "run", "--rm", "--user", "0:0", "--entrypoint", "rm",
+                            "-v", f"{DATA_DIR.resolve()}:/data",
+                            "ascit/opencode-darkmoon:latest", "-f", f"/data/{rel}",
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.STDOUT,
+                        )
+                        await asyncio.wait_for(proc2.communicate(), timeout=15)
                     if not path.exists():
                         removed.append(rel)
                     else:
@@ -1011,6 +1023,46 @@ async def api_delete_campaign(campaign_id: str):
     if errors:
         raise HTTPException(status_code=403, detail="Gagal menghapus sebagian file (cek permission folder): " + "; ".join(errors))
     return {"deleted": True, "campaign_id": campaign_id, "removed_files": removed}
+
+
+@app.post("/api/campaigns/{campaign_id}/resume")
+async def api_resume_campaign(campaign_id: str):
+    """Resume an existing campaign using its saved root_session_id without creating a new campaign."""
+    if not _is_safe_id(campaign_id):
+        raise HTTPException(status_code=400, detail="Invalid campaign ID")
+    if not DARKMOON_SH.exists():
+        raise HTTPException(status_code=500, detail="darkmoon.sh not found in workspace")
+
+    matched = next((c for c in load_all_campaigns() if c.get("id") == campaign_id), None)
+    if not matched:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    target = str(matched.get("target") or matched.get("name") or campaign_id).strip()
+    root_sid = str(matched.get("root_session_id") or matched.get("opencode_session_id") or "").strip()
+
+    if root_sid and _is_safe_id(root_sid):
+        prompt = (
+            f"Continue the previous assessment for campaign {campaign_id} ({target}) "
+            f"from where it stopped. Do NOT create a new campaign or restart from scratch; "
+            f"resume the remaining checks, record findings to campaign {campaign_id}, and finalize."
+        )
+        args = [str(DARKMOON_SH), prompt, "-s", root_sid]
+    else:
+        prompt = target if target.lower().startswith("target:") else f"TARGET: {target}"
+        args = [str(DARKMOON_SH), prompt]
+
+    job_id = f"scan_{uuid.uuid4().hex[:10]}"
+    job = ScanJob(
+        id=job_id,
+        target=target,
+        prompt=prompt,
+        agent="pentest",
+        session_id=root_sid or None,
+    )
+    job.save_meta()
+    SCAN_JOBS[job_id] = job
+    asyncio.create_task(_run_scan_job(job, args))
+    return {"scan": job.to_dict(), "campaign_id": campaign_id, "resumed_session": root_sid or None}
 
 
 @app.get("/api/findings")
@@ -1135,41 +1187,54 @@ def _remove_scan_files(job: ScanJob) -> None:
 
 @app.post("/api/scans/{job_id}/resume")
 async def api_resume_scan(job_id: str):
-    """Resume a failed, stopped, or interrupted scan run (uses saved session_id when available)."""
+    """Resume a failed, stopped, or interrupted scan run in-place using its existing session_id."""
     if not _is_safe_id(job_id):
         raise HTTPException(status_code=400, detail="Invalid scan ID")
-    old = SCAN_JOBS.get(job_id)
-    if not old:
+    job = SCAN_JOBS.get(job_id)
+    if not job:
         raise HTTPException(status_code=404, detail="Scan job not found")
-    if old.status == "running":
+    if job.status == "running":
         raise HTTPException(status_code=400, detail="Scan ini masih sedang berjalan.")
     if not DARKMOON_SH.exists():
         raise HTTPException(status_code=500, detail="darkmoon.sh not found in workspace")
 
-    target = old.target.strip()
-    prompt = old.prompt.strip() or (target if target.lower().startswith("target:") else f"TARGET: {target}")
-    agent = old.agent.strip() or "pentest"
-    model_override = old.model.strip()
+    target = job.target.strip()
+    agent = job.agent.strip() or "pentest"
+    model_override = job.model.strip()
 
-    args = [str(DARKMOON_SH), prompt]
-    if agent != "pentest" and _is_safe_id(agent):
-        args.extend(["--agent", agent])
-    if model_override and not any(c in model_override for c in (" ", ";", "&", "|", "`", "$", "\n")):
-        args.extend(["-m", model_override])
-    if old.session_id and _is_safe_id(old.session_id):
-        args.extend(["-s", old.session_id])
+    # If session_id wasn't captured in stdout, check if a matching campaign has root_session_id
+    sid = (job.session_id or "").strip()
+    if not sid:
+        for c in load_all_campaigns():
+            if c.get("target") == target and c.get("root_session_id"):
+                sid = str(c["root_session_id"]).strip()
+                job.session_id = sid
+                break
 
-    new_id = f"scan_{uuid.uuid4().hex[:10]}"
-    job = ScanJob(
-        id=new_id,
-        target=target,
-        prompt=prompt,
-        agent=agent,
-        model=model_override,
-        session_id=old.session_id,
-    )
+    if sid and _is_safe_id(sid):
+        prompt = (
+            f"Continue the previous assessment for {target} from where it stopped. "
+            f"Do NOT create a new campaign or restart from scratch; resume remaining tasks and finalize."
+        )
+        args = [str(DARKMOON_SH), prompt]
+        if agent != "pentest" and _is_safe_id(agent):
+            args.extend(["--agent", agent])
+        if model_override and not any(c in model_override for c in (" ", ";", "&", "|", "`", "$", "\n")):
+            args.extend(["-m", model_override])
+        args.extend(["-s", sid])
+    else:
+        prompt = job.prompt.strip() or (target if target.lower().startswith("target:") else f"TARGET: {target}")
+        args = [str(DARKMOON_SH), prompt]
+        if agent != "pentest" and _is_safe_id(agent):
+            args.extend(["--agent", agent])
+        if model_override and not any(c in model_override for c in (" ", ";", "&", "|", "`", "$", "\n")):
+            args.extend(["-m", model_override])
+
+    job.status = "running"
+    job.ended_at = None
+    job.return_code = None
     job.save_meta()
-    SCAN_JOBS[new_id] = job
+    job.publish(f"[webui] Resuming scan in-place (session: {sid or 'new'})...")
     asyncio.create_task(_run_scan_job(job, args))
     return {"scan": job.to_dict(), "resumed_from": job_id}
 
@@ -2093,6 +2158,7 @@ async def api_dashboard():
             "id": str(c.get("id") or ""),
             "name": str(c.get("name") or c.get("target") or c.get("id") or ""),
             "target": tkey or "—",
+            "root_session_id": str(c.get("root_session_id") or ""),
             "critical": sc.get("critical", 0),
             "high": sc.get("high", 0),
             "medium": sc.get("medium", 0),

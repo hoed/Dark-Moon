@@ -358,7 +358,7 @@
                   <td class="py-2.5 px-2 font-mono text-zinc-400" x-text="c.delta"></td>
                   <td class="py-2.5 pl-2 text-right whitespace-nowrap">
                     <div class="inline-flex items-center gap-1.5">
-                      <button @click.stop="resumeCampaign(c.target)" title="Jalankan ulang / Resume target"
+                      <button @click.stop="resumeCampaign(c)" title="Teruskan campaign ini (resume session lama)"
                               class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 text-[10px] font-medium transition">
                         Resume
                       </button>
@@ -391,7 +391,7 @@
               <div class="flex items-center justify-between text-[11px] text-zinc-400">
                 <span x-text="c.total + ' findings'"></span>
                 <div class="flex items-center gap-1.5">
-                  <button @click.stop="resumeCampaign(c.target)"
+                  <button @click.stop="resumeCampaign(c)"
                           class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-zinc-200">Resume</button>
                   <button @click.stop="deleteCampaign(c.id, c.target)"
                           class="px-2 py-0.5 rounded bg-[#e04856]/15 hover:bg-[#e04856]/30 text-[10px] text-[#e04856]">Hapus</button>
@@ -473,7 +473,7 @@
                 Open Map
               </button>
               <div class="flex items-center gap-2">
-                <button @click="resumeCampaign(c.target)"
+                <button @click="resumeCampaign(c)"
                         class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-zinc-100 text-xs font-medium transition">
                   Resume
                 </button>
@@ -2418,12 +2418,20 @@
           await this.refreshStatus();
         },
 
-        resumeCampaign(target) {
-          if (!target || target === '—') return;
-          this.launchForm.target = target;
-          this.launchForm.session_id = '';
-          this.showNewCampaign = true;
-          this.suggestAgent();
+        async resumeCampaign(camp) {
+          if (!camp || !camp.id) return;
+          const res = await fetch(`/api/campaigns/${encodeURIComponent(camp.id)}/resume`, { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            this.showToast(data.detail || 'Gagal meneruskan campaign.', 'error');
+            return;
+          }
+          this.view = 'logs';
+          const sid = data.resumed_session ? ` (session: ${data.resumed_session})` : '';
+          this.showToast(`Meneruskan campaign ${camp.target || camp.id}${sid}`);
+          await this.loadScans();
+          if (data.scan) this.selectJob(data.scan);
+          await this.refreshStatus();
         },
 
         async deleteScan(id) {
