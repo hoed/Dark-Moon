@@ -327,20 +327,38 @@ def load_all_campaigns() -> List[Dict[str, Any]]:
             elif isinstance(data, list):
                 campaigns.extend([c for c in data if isinstance(c, dict)])
 
+    targets_raw = _read_json_safe(DATA_DIR / "targets.json", default=[])
+    targets_by_id: Dict[str, Dict[str, Any]] = {}
+    if isinstance(targets_raw, list):
+        for t in targets_raw:
+            if isinstance(t, dict) and t.get("id"):
+                targets_by_id[str(t["id"])] = t
+
     enriched: List[Dict[str, Any]] = []
     for c in campaigns:
         cid = str(c.get("id") or "")
+        tid = str(c.get("target_id") or "")
+        tinfo = targets_by_id.get(tid) or {}
+        resolved_target = str(c.get("target") or tinfo.get("host") or tinfo.get("ip") or "").strip()
+        resolved_name = str(c.get("name") or "").strip()
+        if not resolved_name:
+            resolved_name = re.sub(r"^https?://", "", resolved_target).strip("/") if resolved_target else cid
+        resolved_date = str(c.get("created_at") or c.get("started_at") or c.get("date") or "")[:10]
+
         vulns = load_campaign_vulns(cid) if _is_safe_id(cid) else []
         counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
         for v in vulns:
             counts[_normalize_severity(v.get("severity"))] += 1
         enriched.append({
             **c,
+            "name": resolved_name,
+            "target": resolved_target,
+            "created_at": c.get("created_at") or c.get("started_at") or resolved_date,
             "finding_count": len(vulns),
             "severity_counts": counts,
         })
 
-    enriched.sort(key=lambda x: str(x.get("created_at") or x.get("started_at") or ""), reverse=True)
+    enriched.sort(key=lambda x: str(x.get("created_at") or x.get("date") or x.get("id") or ""), reverse=True)
     return enriched
 
 
