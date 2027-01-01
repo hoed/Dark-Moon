@@ -124,7 +124,10 @@ def _parse_iso_ts(val: Any) -> Optional[datetime]:
         return None
     try:
         txt = str(val).strip().replace("Z", "+00:00")
-        return datetime.fromisoformat(txt)
+        dt = datetime.fromisoformat(txt)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
     except ValueError:
         return None
 
